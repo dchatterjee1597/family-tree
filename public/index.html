@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Family Tree</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%23d9ebdf'/%3E%3Cpath d='M18 26v-9m0 4h-7v-6m7 6h7v-6' fill='none' stroke='%23295b4a' stroke-width='2'/%3E%3Cpath d='M11 12h.01m7 3h.01m7-3h.01m-7 14h.01' stroke='%23295b4a' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="10" fill="#d9ebdf"/><path d="M18 24v-8m0 4h-7v-5m7 5h7v-5" fill="none" stroke="#295b4a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="13" r="2.5" fill="#295b4a"/><circle cx="25" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="26" r="2.5" fill="#295b4a"/></svg>
+      <span>Family Tree</span>
+    </div>
+    <div class="topbar-right">
+      <span id="storage-state" role="status" class="storage-state"><i></i><span>Connecting…</span></span>
+      <details id="file-menu" class="menu">
+        <summary class="button top-button">Files <span aria-hidden="true">⌄</span></summary>
+        <div class="menu-panel">
+          <button type="button" id="download-backup">Download backup <span>JSON</span></button>
+          <button type="button" id="restore-backup">Restore a backup <span>JSON</span></button>
+          <hr>
+          <button type="button" id="export-gedcom">Export genealogy <span>GEDCOM</span></button>
+          <button type="button" id="export-svg">Export current chart <span>SVG</span></button>
+          <button type="button" id="print-chart">Print or save as PDF</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="heading" aria-labelledby="tree-title">
+      <div>
+        <h1 id="tree-title">Your family tree</h1>
+        <p id="tree-summary">Start with yourself and add relatives one at a time.</p>
+      </div>
+      <div class="heading-actions">
+        <div class="search" id="search-wrap" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+          <input id="search" type="search" placeholder="Find a person" aria-label="Find a person" autocomplete="off" aria-controls="search-results" aria-expanded="false">
+          <div id="search-results" class="search-results" hidden></div>
+        </div>
+        <button type="button" id="compare" class="button secondary" hidden>Trace relationship</button>
+      </div>
+    </section>
+
+    <section id="board" class="board" aria-label="Family tree workspace">
+      <div class="canvas-area">
+        <div class="canvas-bar">
+          <div class="view-controls">
+            <button type="button" class="tab active" id="whole-tree">Full tree</button>
+            <button type="button" class="tab" id="focus-branch" disabled>Focus branch</button>
+          </div>
+          <button class="quiet-button" id="centre-home" type="button" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+            <span>Find starting person</span>
+          </button>
+        </div>
+
+        <div id="notice" class="notice" role="status" hidden></div>
+        <div class="canvas" id="canvas">
+          <div class="empty" id="empty" hidden>
+            <svg class="empty-tree" viewBox="0 0 300 165" aria-hidden="true">
+              <path d="M97 46h106" stroke="#aa7657" stroke-width="2" fill="none"/>
+              <path d="M150 46v51m-47 0h94m-94 0v22m94-22v22" stroke="#6e9989" stroke-width="2" fill="none" stroke-linecap="round"/>
+              <rect x="145" y="41" width="10" height="10" rx="2" fill="#fff6e8" stroke="#aa7657" stroke-width="1.6" transform="rotate(45 150 46)"/>
+              <rect x="32" y="25" width="65" height="43" rx="11" fill="#fff" stroke="#ccded4"/>
+              <rect x="203" y="25" width="65" height="43" rx="11" fill="#fff" stroke="#ccded4"/>
+              <rect x="70" y="117" width="65" height="37" rx="10" fill="#e3f1e9" stroke="#88ac9d"/>
+              <rect x="165" y="117" width="65" height="37" rx="10" fill="#fff" stroke="#ccded4"/>
+              <circle cx="64.5" cy="46.5" r="10" fill="#e2efe8"/><circle cx="235.5" cy="46.5" r="10" fill="#e2efe8"/>
+              <circle cx="102.5" cy="135.5" r="9" fill="#8fb6a4"/><circle cx="197.5" cy="135.5" r="9" fill="#e2efe8"/>
+            </svg>
+            <h2>Every tree starts with one person</h2>
+            <p>Add yourself first. Then add parents, siblings, spouses and children from any person’s card.</p>
+            <div class="empty-actions">
+              <button class="button primary" type="button" id="create-home">Add myself</button>
+              <button class="button secondary" type="button" id="show-example">Explore an example</button>
+            </div>
+          </div>
+          <div id="scrollplane" class="scrollplane" tabindex="0" aria-label="Pan and zoom the family tree" hidden><div id="chart"></div></div>
+          <div class="zoom" id="zoom-controls" hidden>
+            <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+            <button type="button" id="zoom-fit" title="Fit tree to view" aria-label="Fit tree to view"><span id="zoom-value">100%</span></button>
+            <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
+
+        <footer class="canvas-footer">
+          <span><i class="sample marriage"></i> Marriage</span>
+          <span><i class="sample parent"></i> Parent and child</span>
+          <span><i class="sample siblings"></i> Siblings with shared parents</span>
+          <span><i class="sample explicit"></i> Sibling link</span>
+        </footer>
+      </div>
+      <aside id="sidebar" class="sidebar" aria-label="Person details" hidden></aside>
+    </section>
+    <div id="print-area" aria-hidden="true"></div>
+  </main>
+
+  <input type="file" id="backup-file" accept="application/json,.json" hidden>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="dialog-form">
+      <div class="dialog-heading">
+        <h2 id="dialog-title"></h2>
+        <button type="button" id="dialog-close" class="close" aria-label="Close dialog">×</button>
+      </div>
+      <div id="dialog-content"></div>
+      <p role="alert" class="form-error" id="dialog-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button secondary" id="dialog-cancel">Cancel</button>
+        <button type="submit" class="button primary" id="dialog-submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
