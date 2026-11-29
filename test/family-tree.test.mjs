@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addRelative, blankTree, deletePerson, indexTree, newPerson, relationshipPath, siblingsOf, validateTree } from '../public/model.mjs';
+import { addRelative, blankTree, deletePerson, indexTree, newPerson, readTree, relationshipPath, siblingsOf, validateTree } from '../public/model.mjs';
 import { branchMembers, CARD_HEIGHT, CARD_WIDTH, layoutTree } from '../public/layout.mjs';
 import { buildChart } from '../public/chart.mjs';
 import { exportGedcom } from '../public/exports.mjs';
@@ -99,10 +99,32 @@ test('focused branches respect depth and leave generation assignments intact', (
   assert.equal(layoutTree(tree, subset).nodes.get('henry').row.level, 1);
 });
 
+test('original backups open with blank profile fields and intact connections', () => {
+  const current = exampleTree();
+  const legacy = { ...current, schemaVersion: 1, people: current.people.map(({ gender, nicknames, ...person }) => person) };
+  const upgraded = readTree(JSON.parse(JSON.stringify(legacy)));
+  assert.equal(upgraded.schemaVersion, current.schemaVersion);
+  assert.deepEqual(upgraded.families, legacy.families);
+  assert.deepEqual(upgraded.siblingLinks, legacy.siblingLinks);
+  assert.equal(upgraded.homeId, legacy.homeId);
+  assert.deepEqual(upgraded.people, legacy.people.map(person => ({ ...person, gender: '', nicknames: [] })));
+});
+
+test('profile fields accept two gender values and up to three non-blank nicknames', () => {
+  const tree = sample(['Me']);
+  tree.people[0] = newPerson({ name: 'Me', gender: 'female', nicknames: ['  First  ', '', 'Second', 'Third'] }, 'Me');
+  assert.deepEqual(validateTree(tree).people[0].nicknames, ['First', 'Second', 'Third']);
+  tree.people[0].nicknames.push('Fourth');
+  assert.throws(() => validateTree(tree), /up to 3 nicknames/);
+  tree.people[0].nicknames.pop();
+  tree.people[0].gender = ['male'];
+  assert.throws(() => validateTree(tree), /Invalid gender/);
+});
+
 test('GEDCOM and standalone SVG export escape user text and retain relationships', () => {
   const tree = sample(['Me', 'Spouse', 'Child', 'Sibling']);
   Object.assign(tree.people[0], { name: 'অ্যালেক্স <>&', surname: 'Morgan', born: '1967-04-18', notes: '@source\nNext line' });
-  Object.assign(tree.people[1], { status: 'deceased', died: 'early spring' });
+  Object.assign(tree.people[1], { status: 'deceased', died: 'early spring', gender: 'female', nicknames: ['Known & loved', '@Family', 'Third'] });
   addRelative(tree, 'Me', 'spouse', 'Spouse');
   addRelative(tree, 'Me', 'child', 'Child', { familyId: tree.families[0].id });
   addRelative(tree, 'Me', 'sibling', 'Sibling');
@@ -113,5 +135,9 @@ test('GEDCOM and standalone SVG export escape user text and retain relationships
   assert.match(gedcom, /1 DEAT Y\r\n2 DATE\r\n3 PHRASE early spring/);
   assert.match(gedcom, /1 ASSO @I4@\r\n2 ROLE OTHER\r\n3 PHRASE Sibling/);
   assert.match(gedcom, /1 MARR Y\r\n1 CHIL @I3@/);
-  assert.ok(buildChart(tree, layoutTree(tree), { standalone: true }).includes('&lt;&gt;&amp;'));
+  assert.match(gedcom, /2 NICK Known & loved\r\n2 NICK @@Family\r\n2 NICK Third\r\n1 FACT Female\r\n2 TYPE Gender/);
+  const svg = buildChart(tree, layoutTree(tree), { standalone: true, selected: 'Spouse' });
+  assert.ok(svg.includes('&lt;&gt;&amp;'));
+  assert.match(svg, /class="person deceased gender-female" data-person="Spouse"/);
+  assert.match(svg, /Known &amp; loved<\/text>/);
 });

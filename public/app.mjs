@@ -1,5 +1,6 @@
 import {
-  addRelative, blankTree, deletePerson, indexTree, newPerson, relationshipPath,
+  addRelative, blankTree, deletePerson, genderLabels, indexTree, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
+  newPerson, readTree, relationshipPath,
   siblingsOf, unlinkFamilyChild, unlinkMarriage, validateTree,
 } from './model.mjs';
 import { branchMembers, CARD_HEIGHT, CARD_WIDTH, layoutTree } from './layout.mjs';
@@ -83,7 +84,7 @@ async function load() {
     const result = await fetch('/api/tree');
     const state = await result.json();
     if (!result.ok) throw new Error(state.error);
-    tree = validateTree(state.tree);
+    tree = readTree(state.tree);
     savedTree = tree;
     revision = state.revision;
     selected = tree.homeId;
@@ -226,9 +227,12 @@ function renderSidebar(person) {
     '<div class="person-header"><div class="person-header-inner"><h2>' + escape(fullName(person)) + '</h2><p>' +
     (generation === undefined ? '' : escape(generationName(generation))) + (tree.homeId === id ? ' · Starting person' : '') +
     '</p></div><button type="button" class="close" data-act="close" aria-label="Close person details">×</button></div>' +
-    '<span class="status-pill ' + person.status + '">' + statusLabels[person.status] + '</span>' +
+    '<div class="person-badges"><span class="status-pill ' + person.status + '">' + statusLabels[person.status] + '</span>' +
+    (person.gender ? '<span class="gender-pill ' + person.gender + '">' + genderLabels[person.gender] + '</span>' : '') + '</div>' +
     (person.born || person.died ? '<p class="subtle">' + [person.born && 'Born ' + person.born, person.died && 'Died ' + person.died]
       .filter(Boolean).map(escape).join(' · ') + '</p>' : '') +
+    (person.nicknames.length ? '<section><h3 class="subhead">' + (person.nicknames.length === 1 ? 'Nickname' : 'Nicknames') +
+      '</h3><ul class="nicknames">' + person.nicknames.map(nickname => '<li>' + escape(nickname) + '</li>').join('') + '</ul></section>' : '') +
     '<section><h3 class="subhead">Add a relative</h3><div class="relative-buttons">' +
     Object.keys(labels).map(type => '<button class="button secondary" type="button" data-act="' + type + '"' +
       (type === 'parent' && parents.length === 2 ? ' disabled title="Two parents already recorded"' : '') +
@@ -292,14 +296,24 @@ function personFields(person = {}) {
   const field = (name, value, label, max, required = false, placeholder = '') =>
     '<label class="field">' + label + '<input name="' + name + '" value="' + escape(value || '') + '" maxlength="' + max +
     '"' + (required ? ' required' : '') + (placeholder ? ' placeholder="' + placeholder + '"' : '') + '></label>';
+  const nicknameFields = Array.from({ length: MAX_NICKNAMES }, (_, index) =>
+    field('nickname', person.nicknames?.[index], 'Nickname ' + (index + 1), MAX_NICKNAME_LENGTH)).join('');
   return '<div class="form-fields"><div class="form-row">' +
     field('name', person.name, 'Given name(s)', 120, true) + field('surname', person.surname, 'Family name', 100) +
-    '</div><label class="field">Life status<select name="status">' + Object.entries(statusLabels).map(([value, label]) =>
+    '</div><div class="form-row"><label class="field">Gender<select name="gender"><option value="">Unspecified</option>' +
+    Object.entries(genderLabels).map(([value, label]) => '<option value="' + value + '"' +
+      (value === person.gender ? ' selected' : '') + '>' + label + '</option>').join('') +
+    '</select></label><label class="field">Life status<select name="status">' + Object.entries(statusLabels).map(([value, label]) =>
       '<option value="' + value + '"' + (value === person.status ? ' selected' : '') + '>' + escape(label.slice(2)) + '</option>').join('') +
-    '</select></label><div class="form-row">' + field('born', person.born, 'Birth date', 100, false, 'e.g. 1967 or 1967-04-18') +
+    '</select></label></div><div class="form-row">' + field('born', person.born, 'Birth date', 100, false, 'e.g. 1967 or 1967-04-18') +
     field('died', person.died, 'Death date', 100, false, 'e.g. 2022') +
+    '</div><div class="nickname-fields">' + nicknameFields +
     '</div><label class="field">Notes and sources<textarea name="notes" maxlength="4000" rows="3">' +
     escape(person.notes || '') + '</textarea></label></div>';
+}
+
+function personFromForm(fields, id) {
+  return newPerson({ ...Object.fromEntries(fields), nicknames: fields.getAll('nickname') }, id);
 }
 
 function peopleOptions(exclude = []) {
@@ -316,7 +330,7 @@ function plainSelect(name, label, options) {
 function openPerson(person) {
   openDialog(person ? 'Edit person' : 'Add yourself', 'Save person', personFields(person), async fields => {
     const next = structuredClone(tree);
-    const updated = newPerson(Object.fromEntries(fields), person?.id);
+    const updated = personFromForm(fields, person?.id);
     if (person) next.people = next.people.map(item => item.id === person.id ? updated : item);
     else {
       next.people.push(updated);
@@ -353,7 +367,7 @@ function openRelative(type, anchor) {
     '<fieldset id="new-fields" class="new-fields">' + personFields() + '</fieldset>', async fields => {
     const next = structuredClone(tree);
     const linking = el('link-existing')?.checked;
-    const relative = linking ? getPerson(fields.get('existing')) : newPerson(Object.fromEntries(fields));
+    const relative = linking ? getPerson(fields.get('existing')) : personFromForm(fields);
     if (!relative) throw new Error('Choose a person to link.');
     if (!linking) next.people.push(relative);
     const choice = fields.get('family');
@@ -520,9 +534,10 @@ function hideSearch() {
 function showSearch() {
   const query = search.value.trim().toLocaleLowerCase();
   if (!query) return hideSearch();
-  const matches = tree.people.filter(person => fullName(person).toLocaleLowerCase().includes(query)).slice(0, 10);
-  results.innerHTML = matches.map(person => '<button type="button" data-find="' + person.id + '">' +
-    escape(fullName(person)) + (person.born ? ' <small>' + escape(person.born) + '</small>' : '') + '</button>').join('') ||
+  const matches = tree.people.map(person => ({ person, nickname: person.nicknames.find(value => value.toLocaleLowerCase().includes(query)) }))
+    .filter(({ person, nickname }) => nickname || fullName(person).toLocaleLowerCase().includes(query)).slice(0, 10);
+  results.innerHTML = matches.map(({ person, nickname }) => '<button type="button" data-find="' + person.id + '">' +
+    escape(fullName(person)) + (nickname || person.born ? ' <small>' + escape(nickname || person.born) + '</small>' : '') + '</button>').join('') ||
     '<p>No matching people</p>';
   results.hidden = false;
   search.setAttribute('aria-expanded', 'true');
@@ -610,7 +625,7 @@ backup.addEventListener('change', async () => {
   if (!file) return;
   try {
     if (file.size > 80 * 1024 * 1024) throw new Error('This backup is too large.');
-    const next = validateTree(JSON.parse((await file.text()).replace(/^\uFEFF/, '')));
+    const next = readTree(JSON.parse((await file.text()).replace(/^\uFEFF/, '')));
     const description = 'Restore ' + plural(next.people.length, 'person', 'people') + ' from ' + file.name + '?';
     openDialog('Restore backup', 'Restore tree', '<p class="dialog-help">' + escape(description) +
       (tree.people.length ? ' This replaces the current tree.' : '') + '</p>', async () => {

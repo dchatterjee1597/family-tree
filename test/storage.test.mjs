@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ const firstLine = process => new Promise((resolve, reject) => {
   process.stdout.once('data', data => resolve(data.toString()));
 });
 
-test('local API saves to disk and rejects stale updates and other origins', async () => {
+async function withServer(run) {
   const dir = await mkdtemp(join(process.env.TEMP || root, 'family-tree-storage-'));
   const filename = join(dir, 'saved-tree.json');
   const server = spawn(process.execPath, ['server.mjs'], {
@@ -27,6 +27,16 @@ test('local API saves to disk and rejects stale updates and other origins', asyn
     const save = (revision, tree, headers = {}) => fetch(base + '/api/tree', {
       method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ revision, tree }),
     });
+    await run({ base, filename, get, save });
+  } finally {
+    server.kill();
+    if (server.exitCode === null && server.signalCode === null) await once(server, 'exit');
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('local API saves to disk and rejects stale updates and other origins', () =>
+  withServer(async ({ base, filename, get, save }) => {
     assert.deepEqual(await get(), { revision: 0, tree: blankTree() });
     const tree = blankTree();
     tree.people.push(newPerson({ name: 'Starting person' }, 'me'));
@@ -41,9 +51,27 @@ test('local API saves to disk and rejects stale updates and other origins', asyn
     const page = await fetch(base);
     assert.match(await page.text(), /Your family tree/);
     assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
-  } finally {
-    server.kill();
-    if (server.exitCode === null && server.signalCode === null) await once(server, 'exit');
-    await rm(dir, { recursive: true, force: true });
-  }
-});
+  }));
+
+test('opening an old local tree is read-only and editing preserves its marriage and children', () =>
+  withServer(async ({ filename, get, save }) => {
+    const legacyPeople = ['me', 'parent-a', 'parent-b'].map(id => {
+      const { gender, nicknames, ...person } = newPerson({ name: id }, id);
+      return person;
+    });
+    const legacy = {
+      revision: 7,
+      tree: { schemaVersion: 1, homeId: 'me', people: legacyPeople, siblingLinks: [],
+        families: [{ id: 'marriage', parents: ['parent-a', 'parent-b'], children: ['me'] }] },
+    };
+    await writeFile(filename, JSON.stringify(legacy));
+    const state = await get();
+    assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), legacy);
+    assert.equal(state.revision, legacy.revision);
+    assert.deepEqual(state.tree.people, legacyPeople.map(person => ({ ...person, gender: '', nicknames: [] })));
+    assert.deepEqual(state.tree.families, legacy.tree.families);
+    Object.assign(state.tree.people[0], { gender: 'male', nicknames: ['First', 'Second', 'Third'] });
+    assert.equal((await save(state.revision, state.tree)).status, 200);
+    assert.deepEqual(await get(), { revision: legacy.revision + 1, tree: state.tree });
+    assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), { revision: legacy.revision + 1, tree: state.tree });
+  }));

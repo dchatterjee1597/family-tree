@@ -1,4 +1,5 @@
 import { CARD_WIDTH, CARD_HEIGHT } from './layout.mjs';
+import { genderLabels } from './model.mjs';
 
 const chartStyle = `
   text { font-family: "Segoe UI", Arial, sans-serif; }
@@ -13,14 +14,18 @@ const chartStyle = `
   .exceptional { stroke-dasharray: 3 6; }
   .marriage-junction { stroke: #926042; fill: #fffaf3; stroke-width: 1.6; }
   .family-dot { fill: #577f76; stroke: #f8fbf9; stroke-width: 1.4; }
-  .card { fill: #fff; stroke: #d4e0da; stroke-width: 1.15; }
+  .gender-male { --node-fill: #eaf3ff; --node-stroke: #8eafd6; --gender-ink: #244f81; }
+  .gender-female { --node-fill: #faedf6; --node-stroke: #c79abd; --gender-ink: #784671; }
+  .card { fill: var(--node-fill, #fff); stroke: var(--node-stroke, #d4e0da); stroke-width: 1.15; }
   .card-shadow { fill: #183b31; opacity: .055; }
   .home .card { stroke: #7ca594; }
   .person:hover .card, .person:focus .card, .selected .card { stroke: #337763; stroke-width: 2; }
   .person:focus { outline: none; }
-  .selected .card { fill: #f3fbf7; }
+  .selected .card { fill: var(--node-fill, #f3fbf7); }
   .person { cursor: pointer; }
   .person-name { fill: #1b3730; font-size: 14.5px; font-weight: 700; }
+  .person-nickname { fill: #465d55; font-size: 10.5px; }
+  .gender-marker { fill: var(--gender-ink); font-size: 10px; font-weight: 700; text-anchor: middle; }
   .person-date { fill: #596e66; font-size: 11px; }
   .person-status { fill: #546862; font-size: 10px; }
   .monogram-bg { fill: #e8f2ed; }
@@ -98,26 +103,35 @@ function explicitSibling(route) {
 
 function personCard(person, node, home, selected, pathIds) {
   const name = fullName(person);
+  const [nickname] = person.nicknames;
+  const gender = genderLabels[person.gender];
   const initials = [person.name, person.surname || person.name.split(/\s+/)[1]].filter(Boolean)
     .map(part => graphemes.segment(part).containing(0).segment).join('').toLocaleUpperCase();
   const status = { living: '●  Living', deceased: '†  Deceased', unknown: '○  Unknown status' }[person.status];
   const date = person.born && person.died ? person.born + ' – ' + person.died
     : person.born ? 'b. ' + person.born : person.died ? 'd. ' + person.died : '';
-  const classes = ['person', person.status, home ? 'home' : '', selected ? 'selected' : '',
+  const classes = ['person', person.status, gender ? 'gender-' + person.gender : '', home ? 'home' : '', selected ? 'selected' : '',
     pathIds ? pathIds.has(person.id) ? 'path-person' : 'unrelated' : ''].filter(Boolean).join(' ');
   const x = node.x;
   const y = node.row.y;
-  const accessible = escape(name + ', ' + status.slice(3) + (home ? ', starting person' : ''));
+  const details = [name, ...(nickname ? ['Nicknames ' + person.nicknames.join(', ')] : []), gender, status.slice(3)].filter(Boolean);
+  const accessible = escape([...details, home ? 'starting person' : ''].filter(Boolean).join(', '));
+  const tooltip = escape([...details, date].filter(Boolean).join(' · '));
+  const nameY = nickname ? 8 : 12;
+  const dateY = nickname ? 55 : 45;
+  const statusY = nickname ? 70 : 62;
   return '<g class="' + classes + '" data-person="' + person.id + '" tabindex="0" role="button" aria-label="' + accessible +
-    '" transform="translate(' + x + ' ' + y + ')"><title>' + escape(name + ' · ' + status.slice(3) + (date ? ' · ' + date : '')) +
+    '" transform="translate(' + x + ' ' + y + ')"><title>' + tooltip +
     '</title><rect class="card-shadow" x="0" y="3" width="210" height="80" rx="10"/>' +
     '<rect class="card" width="210" height="80" rx="10"/><circle class="monogram-bg" cx="31" cy="38" r="19"/>' +
     '<text class="monogram" x="31" y="38">' + escape(initials) + '</text>' +
-    '<svg x="60" y="12" width="143" height="20" overflow="hidden"><text class="person-name" x="0" y="14">' + escape(short(name, 20)) + '</text></svg>' +
-    '<text class="person-date" x="60" y="45">' + escape(short(date, 26) || 'Dates unknown') + '</text>' +
-    '<text class="person-status" x="60" y="62">' + status + '</text>' +
-    (home ? '<rect class="starting-bg" x="156" y="51" width="44" height="15" rx="6"/>' +
-      '<text class="starting-text" x="178" y="62">START</text>' : '') + '</g>';
+    (gender ? '<text class="gender-marker" x="31" y="71">' + gender[0] + '</text>' : '') +
+    '<svg x="60" y="' + nameY + '" width="143" height="20" overflow="hidden"><text class="person-name" x="0" y="14">' + escape(short(name, 20)) + '</text></svg>' +
+    (nickname ? '<svg x="60" y="27" width="143" height="15" overflow="hidden"><text class="person-nickname" x="0" y="11">' + escape(short(nickname, 24)) + '</text></svg>' : '') +
+    '<text class="person-date" x="60" y="' + dateY + '">' + escape(short(date, 26) || 'Dates unknown') + '</text>' +
+    '<text class="person-status" x="60" y="' + statusY + '">' + status + '</text>' +
+    (home ? '<rect class="starting-bg" x="156" y="' + (statusY - 11) + '" width="44" height="15" rx="6"/>' +
+      '<text class="starting-text" x="178" y="' + statusY + '">START</text>' : '') + '</g>';
 }
 
 function exportLegend() {
@@ -126,7 +140,11 @@ function exportLegend() {
     line('parent-edge', 'M 159 25 v 10') + '<text class="legend-text" x="169" y="34">Parent and child</text>' +
     line('parent-edge', 'M 282 35 V 27 H 306 V 35') +
     '<text class="legend-text" x="315" y="34">Siblings with shared parents</text>' +
-    line('sibling-edge', 'M 497 30 h 24') + '<text class="legend-text" x="530" y="34">Sibling link</text>';
+    line('sibling-edge', 'M 497 30 h 24') + '<text class="legend-text" x="530" y="34">Sibling link</text>' +
+    '<rect class="card gender-male" x="615" y="24" width="13" height="12" rx="3"/>' +
+    '<text class="legend-text" x="635" y="34">Male</text>' +
+    '<rect class="card gender-female" x="685" y="24" width="13" height="12" rx="3"/>' +
+    '<text class="legend-text" x="705" y="34">Female</text>';
 }
 
 export function buildChart(tree, layout, options = {}) {

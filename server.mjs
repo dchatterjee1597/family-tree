@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { blankTree, validateTree } from './public/model.mjs';
+import { blankTree, readTree, validateTree } from './public/model.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataFile = resolve(process.env.FAMILY_TREE_DATA || join(root, 'data', 'family-tree.json'));
@@ -27,8 +27,7 @@ function stateOnDisk() {
   if (!existsSync(dataFile)) return { revision: 0, tree: blankTree() };
   const state = JSON.parse(readFileSync(dataFile, 'utf8'));
   if (!Number.isSafeInteger(state.revision) || state.revision < 1) throw new Error('Invalid saved revision.');
-  validateTree(state.tree);
-  return state;
+  return { ...state, tree: readTree(state.tree) };
 }
 
 function saveState(state) {

@@ -1,4 +1,4 @@
-import { indexTree } from './model.mjs';
+import { genderLabels, indexTree } from './model.mjs';
 
 const months = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
 const escapeAt = line => line.replace(/^@/, '@@');
@@ -43,6 +43,8 @@ export function exportGedcom(tree) {
     const given = person.name.replaceAll('/', ' ');
     const surname = person.surname.replaceAll('/', ' ');
     addText(1, 'NAME', given + (surname ? ' /' + surname + '/' : ''));
+    for (const nickname of person.nicknames) addText(2, 'NICK', nickname);
+    if (person.gender) lines.push('1 FACT ' + genderLabels[person.gender], '2 TYPE Gender');
     addEvent('BIRT', person.born, false);
     addEvent('DEAT', person.died, person.status === 'deceased');
     if (person.notes) addText(1, 'NOTE', person.notes);

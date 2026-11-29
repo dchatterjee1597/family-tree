@@ -20,7 +20,13 @@ Open [http://127.0.0.1:4173](http://127.0.0.1:4173) and keep the terminal runnin
 4. When adding a child to someone whose spouse is already recorded, choose the marriage the child belongs to. A child with one known parent can be attached directly to that parent. If you later add the other parent from the child’s card, the child moves under the marriage connector.
 5. Drag the canvas or use its scrollbars to pan. The percentage button fits the chart to the window. Use **Focus branch** to limit the view to a person’s close family, direct ancestors and descendants, or **Trace relationship** to highlight the shortest recorded path between two people.
 
-Person cards show living, deceased or unknown status. Birth and death dates and source notes are optional. Dates can be approximate or written as you know them. Each person can be a child in one recorded parental family. A person can belong to multiple marriages.
+Person cards show living, deceased or unknown status. Set **Gender** in the person editor to give a card a blue tint for Male or a mauve tint for Female. Unspecified cards stay neutral. You can enter up to three nicknames. The first appears on the card, all appear in the details panel, and you can search by any of them.
+
+Birth and death dates and source notes are optional. Dates can be approximate or written as you know them. Each person can be a child in one recorded parental family. A person can belong to multiple marriages.
+
+## Update an existing installation
+
+Keep `data/family-tree.json` in place when applying updates to the source. Stop the running app with Ctrl+C, apply the update, start it again with `npm start`, and reload the browser tab. Trees and backups from the original version open automatically with gender unspecified and no nicknames. The app writes the updated file format the next time you save a change.
 
 ## Keep a copy
 

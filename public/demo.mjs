@@ -1,4 +1,4 @@
-import { newPerson } from './model.mjs';
+import { newPerson, SCHEMA_VERSION } from './model.mjs';
 
 export function exampleTree() {
   const profiles = [
@@ -31,10 +31,15 @@ export function exampleTree() {
     [['iona', 'owen'], ['ben', 'lucy']], [['henry', 'sarah'], ['alex', 'jamie']],
     [['daniel', 'nina'], ['maya']], [['alex', 'riley'], []],
   ];
+  const demoDetails = {
+    alex: { gender: 'male', nicknames: ['Lex'] }, henry: { gender: 'male', nicknames: ['Hank'] },
+    sarah: { gender: 'female' }, iona: { gender: 'female' },
+    arthur: { gender: 'male', nicknames: ['Art'] }, edith: { gender: 'female' },
+  };
   return {
-    schemaVersion: 1, homeId: 'alex', siblingLinks: [],
+    schemaVersion: SCHEMA_VERSION, homeId: 'alex', siblingLinks: [],
     people: profiles.map(([id, name, surname, status, born, died, notes]) =>
-      newPerson({ name, surname, status, born, died, notes }, id)),
+      newPerson({ name, surname, status, born, died, notes, ...demoDetails[id] }, id)),
     families: groups.map(([parents, children], index) => ({ id: 'family-' + index, parents, children })),
   };
 }

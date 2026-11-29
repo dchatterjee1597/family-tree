@@ -1,5 +1,8 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const MAX_PEOPLE = 5000;
+export const MAX_NICKNAMES = 3;
+export const MAX_NICKNAME_LENGTH = 80;
+export const genderLabels = Object.freeze({ male: 'Male', female: 'Female' });
 const statuses = new Set(['unknown', 'living', 'deceased']);
 const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 
@@ -10,7 +13,8 @@ export function blankTree() {
 export function newPerson(fields, id = crypto.randomUUID()) {
   return { id, name: fields.name.trim(), surname: fields.surname?.trim() || '',
     status: fields.status || 'unknown', born: fields.born?.trim() || '',
-    died: fields.died?.trim() || '', notes: fields.notes?.trim() || '' };
+    died: fields.died?.trim() || '', notes: fields.notes?.trim() || '',
+    gender: fields.gender || '', nicknames: (fields.nicknames || []).map(value => value.trim()).filter(Boolean) };
 }
 
 export function indexTree(tree) {
@@ -38,6 +42,15 @@ function cappedString(value, limit, label, multiline = false) {
   assert(multiline || !/[\r\n]/.test(value), 'Use a single line for ' + label + '.');
 }
 
+export function readTree(tree) {
+  if (tree?.schemaVersion !== 1 || !Array.isArray(tree.people)) return validateTree(tree);
+  return validateTree({
+    ...tree,
+    schemaVersion: SCHEMA_VERSION,
+    people: tree.people.map(person => ({ gender: '', nicknames: [], ...person })),
+  });
+}
+
 export function validateTree(tree) {
   assert(tree?.schemaVersion === SCHEMA_VERSION && Array.isArray(tree.people)
     && Array.isArray(tree.families) && Array.isArray(tree.siblingLinks), 'This is not a supported family tree backup.');
@@ -51,6 +64,13 @@ export function validateTree(tree) {
     cappedString(person.name, 120, 'name');
     assert(person.name.trim(), 'Each person needs a name.');
     cappedString(person.surname, 100, 'surname');
+    assert(typeof person.gender === 'string' && (person.gender === '' || Object.hasOwn(genderLabels, person.gender)), 'Invalid gender.');
+    assert(Array.isArray(person.nicknames) && person.nicknames.length <= MAX_NICKNAMES,
+      'A person can have up to ' + MAX_NICKNAMES + ' nicknames.');
+    for (const nickname of person.nicknames) {
+      cappedString(nickname, MAX_NICKNAME_LENGTH, 'nickname');
+      assert(nickname.trim(), 'A nickname cannot be blank.');
+    }
     assert(statuses.has(person.status), 'Invalid life status.');
     cappedString(person.born, 100, 'birth date');
     cappedString(person.died, 100, 'death date');

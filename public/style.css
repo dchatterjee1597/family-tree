@@ -191,6 +191,10 @@ button svg, .search svg { width: 18px; height: 18px; fill: none; stroke: current
 .sample.siblings::after { right: 0; }
 .sample.explicit { color: #68778f; border-top-style: dashed; }
 
+.male { --gender-fill: #eaf3ff; --gender-border: #8eafd6; --gender-text: #244f81; }
+.female { --gender-fill: #faedf6; --gender-border: #c79abd; --gender-text: #784671; }
+.gender-swatch { width: 14px; height: 12px; border: 1px solid var(--gender-border); border-radius: 3px; background: var(--gender-fill); }
+
 .sidebar { border-left: 1px solid var(--line); padding: 16px; min-width: 0; max-height: calc(clamp(450px, 67vh, 930px) + 110px); overflow: auto; }
 .person-header { display: flex; align-items: start; gap: 10px; }
 .person-header-inner { flex: 1; min-width: 0; }
@@ -199,6 +203,11 @@ button svg, .search svg { width: 18px; height: 18px; fill: none; stroke: current
 .status-pill { display: inline-flex; width: fit-content; align-items: center; gap: 5px; background: #e6f3eb; color: #285c47; padding: 3px 8px; border-radius: 24px; font-weight: 630; font-size: 12px; margin: 9px 0 0; }
 .status-pill.deceased { background: #eeeef3; color: #4f5570; }
 .status-pill.unknown { background: #f6efe4; color: #71552f; }
+.person-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; }
+.person-badges .status-pill { margin: 0; }
+.gender-pill { padding: 3px 8px; border-radius: 24px; background: var(--gender-fill); color: var(--gender-text); font-size: 12px; font-weight: 630; }
+.nicknames { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; margin: 0; }
+.nicknames li { padding: 2px 7px; border-radius: 6px; background: #edf5ef; color: #225a46; font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
 .sidebar .subhead { font-size: 14px; margin-bottom: 6px; }
 .sidebar section { border-top: 1px solid var(--line); padding-top: 11px; margin-top: 13px; }
 .sidebar p.note { white-space: pre-wrap; overflow-wrap: anywhere; color: #466055; font-size: 14px; }
@@ -232,6 +241,7 @@ dialog form { padding: 16px 18px; }
 .close { border: 0; border-radius: 6px; background: #edf5ef; color: #395f50; width: 29px; height: 29px; padding: 0; font-size: 21px; line-height: 1; }
 .form-fields { display: grid; gap: 10px; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.nickname-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .field { display: grid; gap: 4px; min-width: 0; color: #2c5144; font-weight: 650; font-size: 14px; }
 .field input, .field select, .field textarea, .branch-depth select { border: 1px solid #cddfd5; background: #fff; border-radius: 7px; color: #203b34; padding: 6px 8px; width: 100%; font-weight: 400; }
 .field textarea { resize: vertical; min-height: 64px; }
