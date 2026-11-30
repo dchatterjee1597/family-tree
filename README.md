@@ -6,7 +6,9 @@ Build a family tree, explore connections across generations, and export an edita
 
 ## Use the website
 
-Open the website address supplied by the owner, enter a username, and select **Request access**. Return in the same browser to check approval. Once approved, you can use the editor on future visits. A new browser or device needs its own request. **How to use this tool** opens the guide on both the public landing page and the editor ribbon.
+[Open Family Tree Visualiser](https://family-tree-visualiser.dchatterjee1597.workers.dev)
+
+Enter a username and select **Request access**. Return in the same browser to check approval. Once approved, you can use the editor on future visits. A new browser or device needs its own request. **How to use this tool** opens the guide on both the public landing page and the editor ribbon.
 
 1. Choose **Add myself** or **Open a tree**. To try the controls first, choose **Explore an example**.
 2. Select a person and add a relative. Use **Focus**, **Male line** or **Trace Relationship** to explore a particular connection.
