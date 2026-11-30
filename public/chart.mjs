@@ -1,4 +1,4 @@
-import { CARD_WIDTH, CARD_HEIGHT } from './layout.mjs';
+import { CARD_WIDTH, CARD_HEIGHT, CHANNEL } from './layout.mjs';
 import { genderLabels } from './model.mjs';
 
 const chartStyle = `
@@ -14,6 +14,7 @@ const chartStyle = `
   .exceptional { stroke-dasharray: 3 6; }
   .marriage-junction { stroke: #926042; fill: #fffaf3; stroke-width: 1.6; }
   .family-dot { fill: #577f76; stroke: #f8fbf9; stroke-width: 1.4; }
+  .person { --node-fill: #fff; --node-stroke: #d4e0da; }
   .gender-male { --node-fill: #eaf3ff; --node-stroke: #8eafd6; --gender-ink: #244f81; }
   .gender-female { --node-fill: #faedf6; --node-stroke: #c79abd; --gender-ink: #784671; }
   .card { fill: var(--node-fill, #fff); stroke: var(--node-stroke, #d4e0da); stroke-width: 1.15; }
@@ -36,12 +37,18 @@ const chartStyle = `
   .unknown .monogram { fill: #775f43; }
   .starting-bg { fill: #dceee5; }
   .starting-text { fill: #2b604f; font-size: 8px; font-weight: 800; letter-spacing: .3px; text-anchor: middle; }
-  .unrelated { opacity: .28; }
-  .path-edge .edge { stroke: #2c6c58; stroke-width: 3.1; }
-  .path-person .card { stroke: #347f67; stroke-width: 2; }
+  .trace-dark { --trace-ink: #ffdc70; --trace-rim: #211c14; }
+  .trace-light { --trace-ink: #a44900; --trace-rim: #fff; }
+  .person.unrelated { opacity: .68; }
+  .living-only .person.deceased, .living-only .person.unknown { filter: grayscale(1) opacity(.76); }
+  .trace-context { opacity: .48; }
+  .trace-route { fill: none; stroke: var(--trace-ink); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+  .trace-underlay { stroke: var(--trace-rim); stroke-width: 10; }
+  .tree-chart .person.path-person .card { stroke: var(--trace-ink); stroke-width: 4.5; }
+  .trace-endpoint { fill: none; stroke: var(--trace-ink); stroke-width: 2.5; }
 `;
 
-export const fullName = person => [person.name, person.surname].filter(Boolean).join(' ');
+export const fullName = person => [person.name || person.nicknames[0], person.surname].filter(Boolean).join(' ');
 const escape = value => String(value).replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -50,8 +57,7 @@ const short = (text, max) => {
   return chars.length > max ? chars.slice(0, max - 1).map(part => part.segment).join('') + '…' : text;
 };
 const middle = node => node.x + CARD_WIDTH / 2;
-const bottom = node => node.row.y + CARD_HEIGHT;
-const laneStep = 15;
+const bottom = node => node.y + CARD_HEIGHT;
 const line = (kind, points) => '<path class="edge ' + kind + '" d="' + points + '"/>';
 const dot = (kind, x, y, size) => '<circle class="' + kind + '" cx="' + x + '" cy="' + y + '" r="' + size + '"/>';
 
@@ -70,50 +76,97 @@ function familyMark(x, y) {
     '" width="7" height="7" rx="1" transform="rotate(45 ' + x + ' ' + y + ')"/>';
 }
 
-function marriage(route) {
-  const { left, right, x, adjacent, lane } = route;
-  if (adjacent) {
-    const y = left.row.y + 48;
-    return line('marriage-edge', 'M ' + (left.x + CARD_WIDTH) + ' ' + y + ' H ' + right.x) + familyMark(x, y);
-  }
-  const y = left.row.marriageY + lane * laneStep;
-  return line('marriage-edge', 'M ' + middle(left) + ' ' + bottom(left) + ' V ' + y + ' H ' +
-    middle(right) + ' V ' + bottom(right)) + familyMark(x, y);
+function junctionY(route) {
+  if (route.adjacent) return route.left.y + 48;
+  return route.lane === null ? bottom(route.left) : route.left.row.marriageY + route.lane * CHANNEL;
 }
 
-function descendants(route) {
-  const { x, left, groups, adjacent, lane, childLane } = route;
-  const y = left.row.childY + childLane * laneStep;
-  const start = adjacent ? left.row.y + 48 : lane === null ? bottom(left) : left.row.marriageY + lane * laneStep;
-  const childXs = groups.map(middle);
+function marriageArm(route, parent) {
+  const y = junctionY(route);
+  if (route.adjacent) {
+    const edge = parent === route.left ? parent.x + CARD_WIDTH : parent.x;
+    return 'M ' + edge + ' ' + y + ' H ' + route.x;
+  }
+  return 'M ' + middle(parent) + ' ' + bottom(parent) + ' V ' + y + ' H ' + route.x;
+}
+
+function descendantPoints(route) {
+  const { x, left, groups, childLane } = route;
+  const y = left.row.childY + childLane * CHANNEL;
+  const start = junctionY(route);
+  const childXs = groups.map(child => child.entryX);
   const leftX = Math.min(x, ...childXs);
   const rightX = Math.max(x, ...childXs);
   let d = 'M ' + x + ' ' + start + ' V ' + y + ' M ' + leftX + ' ' + y + ' H ' + rightX;
-  for (const child of groups) d += ' M ' + middle(child) + ' ' + y + ' V ' + child.row.y;
-  return '<title>Parent and child links</title>' + line('parent-edge', d) +
-    (groups.length > 1 ? childXs.map(childX => dot('family-dot', childX, y, 2.6)).join('') : '');
+  for (const child of groups) d += ' M ' + child.entryX + ' ' + y + ' V ' + child.y;
+  return d;
 }
 
-function explicitSibling(route) {
+function siblingPoints(route) {
   const { left, right, lane } = route;
-  const y = left.row.marriageY + lane * laneStep;
-  return '<title>Sibling link</title>' + line('sibling-edge', 'M ' + middle(left) + ' ' + bottom(left) +
-    ' V ' + y + ' H ' + middle(right) + ' V ' + bottom(right));
+  const y = left.row.marriageY + lane * CHANNEL;
+  return 'M ' + middle(left) + ' ' + bottom(left) + ' V ' + y + ' H ' + middle(right) + ' V ' + bottom(right);
 }
 
-function personCard(person, node, home, selected, pathIds) {
+function parentChildPoints(route, parent, child) {
+  const busY = route.left.row.childY + route.childLane * CHANNEL;
+  const arm = route.parents.length === 2 && route.left.row === route.right.row ? marriageArm(route, parent) + ' ' : '';
+  return arm + 'M ' + route.x + ' ' + junctionY(route) + ' V ' + busY + ' H ' + child.entryX + ' V ' + child.y;
+}
+
+const pairKey = (a, b) => a < b ? a + ':' + b : b + ':' + a;
+
+function tracePoints(path, layout, directLinks) {
+  const origins = new Map();
+  for (const row of layout.rows) for (const route of row.descendants) {
+    for (const child of route.groups) origins.set(child.id, route);
+  }
+  const parts = [];
+  for (let i = 1; i < path.length; i++) {
+    const a = layout.nodes.get(path[i-1].id), b = layout.nodes.get(path[i].id);
+    const relation = path[i].relation;
+    const direct = directLinks.get(relation + ':' + pairKey(a.id,b.id));
+    if (direct) { parts.push(direct); continue; }
+    if (relation === 'child' || relation === 'parent') {
+      const [parent, child] = relation === 'child' ? [a,b] : [b,a];
+      const route = origins.get(child.id);
+      if (route) parts.push(parentChildPoints(route,parent,child));
+    } else if (relation === 'sibling') {
+      const left = origins.get(a.id), right = origins.get(b.id);
+      if (!left || !right) continue;
+      if (left === right) {
+        const y = left.left.row.childY + left.childLane * CHANNEL;
+        parts.push('M ' + a.entryX + ' ' + a.y + ' V ' + y + ' H ' + b.entryX + ' V ' + b.y);
+      } else {
+        const parent = left.parents.find(p => right.parents.includes(p));
+        if (parent) parts.push(parentChildPoints(left,parent,a), parentChildPoints(right,parent,b));
+      }
+    }
+  }
+  return parts.join(' ');
+}
+
+function personCard(person, node, home, selected, pathIds, maleView, endpoint) {
   const name = fullName(person);
-  const [nickname] = person.nicknames;
+  if (maleView?.daughters.has(person.id)) {
+    return '<g class="line-daughter" role="img" aria-label="' + escape(name) +
+      '" transform="translate(' + node.x + ' ' + node.y + ')"><title>' + escape(name) +
+      '</title><rect width="210" height="80" rx="10"/><svg x="12" y="28" width="186" height="24" overflow="hidden">' +
+      '<text x="0" y="17">' + escape(short(name, 26)) + '</text></svg></g>';
+  }
+  const nickname = person.nicknames[person.name ? 0 : 1];
   const gender = genderLabels[person.gender];
-  const initials = [person.name, person.surname || person.name.split(/\s+/)[1]].filter(Boolean)
+  const display = person.name || person.nicknames[0];
+  const initials = [display, person.surname || display.split(/\s+/)[1]].filter(Boolean)
     .map(part => graphemes.segment(part).containing(0).segment).join('').toLocaleUpperCase();
   const status = { living: '●  Living', deceased: '†  Deceased', unknown: '○  Unknown status' }[person.status];
   const date = person.born && person.died ? person.born + ' – ' + person.died
     : person.born ? 'b. ' + person.born : person.died ? 'd. ' + person.died : '';
   const classes = ['person', person.status, gender ? 'gender-' + person.gender : '', home ? 'home' : '', selected ? 'selected' : '',
+    maleView?.line.has(person.id) ? 'line-member' : '',
     pathIds ? pathIds.has(person.id) ? 'path-person' : 'unrelated' : ''].filter(Boolean).join(' ');
   const x = node.x;
-  const y = node.row.y;
+  const y = node.y;
   const details = [name, ...(nickname ? ['Nicknames ' + person.nicknames.join(', ')] : []), gender, status.slice(3)].filter(Boolean);
   const accessible = escape([...details, home ? 'starting person' : ''].filter(Boolean).join(', '));
   const tooltip = escape([...details, date].filter(Boolean).join(' · '));
@@ -122,19 +175,28 @@ function personCard(person, node, home, selected, pathIds) {
   const statusY = nickname ? 70 : 62;
   return '<g class="' + classes + '" data-person="' + person.id + '" tabindex="0" role="button" aria-label="' + accessible +
     '" transform="translate(' + x + ' ' + y + ')"><title>' + tooltip +
-    '</title><rect class="card-shadow" x="0" y="3" width="210" height="80" rx="10"/>' +
+    '</title>' + (endpoint ? '<rect class="trace-endpoint" x="-6" y="-6" width="222" height="92" rx="15"/>' : '') +
+    '<rect class="card-shadow" x="0" y="3" width="210" height="80" rx="10"/>' +
     '<rect class="card" width="210" height="80" rx="10"/><circle class="monogram-bg" cx="31" cy="38" r="19"/>' +
     '<text class="monogram" x="31" y="38">' + escape(initials) + '</text>' +
     (gender ? '<text class="gender-marker" x="31" y="71">' + gender[0] + '</text>' : '') +
     '<svg x="60" y="' + nameY + '" width="143" height="20" overflow="hidden"><text class="person-name" x="0" y="14">' + escape(short(name, 20)) + '</text></svg>' +
     (nickname ? '<svg x="60" y="27" width="143" height="15" overflow="hidden"><text class="person-nickname" x="0" y="11">' + escape(short(nickname, 24)) + '</text></svg>' : '') +
-    '<text class="person-date" x="60" y="' + dateY + '">' + escape(short(date, 26) || 'Dates unknown') + '</text>' +
+    (date ? '<text class="person-date" x="60" y="' + dateY + '">' + escape(short(date, 26)) + '</text>' : '') +
     '<text class="person-status" x="60" y="' + statusY + '">' + status + '</text>' +
     (home ? '<rect class="starting-bg" x="156" y="' + (statusY - 11) + '" width="44" height="15" rx="6"/>' +
       '<text class="starting-text" x="178" y="' + statusY + '">START</text>' : '') + '</g>';
 }
 
-function exportLegend() {
+function maleLineStyle(dark) {
+  return '.person.line-member .card { stroke:' + (dark ? '#74efd1' : '#176650') + '; stroke-width:2.6 }' +
+    '.line-daughter rect { fill:' + (dark ? '#292b2f' : '#eeeeef') + '; stroke:' + (dark ? '#565960' : '#a5a7ac') + ' }' +
+    '.line-daughter text { font-size:14px; fill:' + (dark ? '#b5b7bc' : '#54575e') + ' }';
+}
+
+function exportLegend(maleView, focusView) {
+  if (focusView) return '<text class="legend-text" x="38" y="34">Focus · Gold outlines mark the direct line and siblings · Spouse-only cards are muted</text>';
+  if (maleView) return '<text class="legend-text" x="38" y="34">Male line · Outlined cards follow the direct line · Grey cards show daughters by name only</text>';
   return line('marriage-edge', 'M 38 30 h 24') + familyMark(50, 30) +
     '<text class="legend-text" x="69" y="34">Marriage</text>' +
     line('parent-edge', 'M 159 25 v 10') + '<text class="legend-text" x="169" y="34">Parent and child</text>' +
@@ -147,19 +209,54 @@ function exportLegend() {
     '<text class="legend-text" x="705" y="34">Female</text>';
 }
 
+export function traceReadout(tree, path) {
+  const names = new Map(tree.people.map(p => [p.id, fullName(p)]));
+  return path.map(({id, relation}, i) => (i ? ' → ' + relation + ' → ' : '') + names.get(id)).join('');
+}
+
+// Screen layout reserves room for panning. Fit exports to the legend, cards and routed lines.
+export function exportLayout(layout) {
+  const nodes = [...layout.nodes.values()];
+  const width = Math.max(780, ...nodes.map(n => n.x + CARD_WIDTH + 36),
+    ...layout.exceptional.map(edge => edge.outside + 36));
+  const bottom = Math.max(...nodes.map(n => n.y + CARD_HEIGHT),
+    ...layout.rows.filter(row => row.marriageLanes.length).map(row => row.marriageY + (row.marriageLanes.length-1)*CHANNEL));
+  return { ...layout, width, height: bottom + 30 };
+}
+
+export function withTraceCaption(layout, text) {
+  if (!text) return layout;
+  const margin = 38;
+  const available = layout.width - 2 * margin;
+  const context = globalThis.document?.createElement('canvas').getContext('2d');
+  if (context) context.font = '16px "Segoe UI", Arial, sans-serif';
+  const measure = value => context ? context.measureText(value).width : Array.from(value).length * 16;
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/u)) {
+    const next = line ? line + ' ' + word : word;
+    if (measure(next) <= available) { line = next; continue; }
+    if (line) lines.push(line);
+    line = '';
+    for (const {segment} of graphemes.segment(word)) {
+      if (line && measure(line + segment) > available) { lines.push(line); line = ''; }
+      line += segment;
+    }
+  }
+  if (line) lines.push(line);
+  return { ...layout, caption: { top: layout.height, lines }, height: layout.height + 62 + lines.length * 24 };
+}
+
 export function buildChart(tree, layout, options = {}) {
   const { selected, path = [], standalone = false } = options;
   const { width, height, rows, nodes, exceptional } = layout;
   const pathIds = path.length ? new Set(path.map(step => step.id)) : null;
-  const pairOnPath = (a, b) => path.some((step, i) => i > 0 &&
-    ((step.id === a && path[i - 1].id === b) || (step.id === b && path[i - 1].id === a)));
-  const edgeClass = active => pathIds ? active ? 'path-edge' : 'unrelated' : '';
-  function familyActive({ family }) {
-    return (family.parents.length === 2 && pairOnPath(...family.parents)) ||
-      family.children.some(child => pathIds?.has(child) && (family.parents.some(parent => pairOnPath(parent, child)) ||
-        path.some(step => step.id !== child && family.children.includes(step.id) && pairOnPath(step.id, child))));
-  }
-
+  const focus = options.highlightDirectRelations ? options.focusView : null;
+  const highlighted = focus?.highlighted || pathIds;
+  const focusSegments = [];
+  const directLinks = new Map();
+  const dark = options.theme ? options.theme === 'dark' : !standalone;
+  const scale = options.scale || 1;
   const levels = [];
   const relationships = [];
   for (const row of rows) {
@@ -167,24 +264,79 @@ export function buildChart(tree, layout, options = {}) {
       '" y2="' + (row.y - 19) + '"/><text class="gene-label" x="37" y="' + (row.y + 30) + '">' +
       escape(generationName(row.level).toLocaleUpperCase()) + '</text><text class="gene-count" x="37" y="' +
       (row.y + 50) + '">' + row.ids.length + (row.ids.length === 1 ? ' person' : ' people') + '</text>');
-    for (const route of row.descendants) relationships.push('<g class="' + edgeClass(familyActive(route)) + '">' + descendants(route) + '</g>');
-    for (const route of row.marriages) relationships.push('<g class="' + edgeClass(familyActive(route)) + '">' + marriage(route) + '</g>');
-    for (const route of row.siblings) relationships.push('<g class="' + edgeClass(pairOnPath(route.left.id, route.right.id)) + '">' + explicitSibling(route) + '</g>');
+    for (const route of row.descendants) {
+      const points = descendantPoints(route);
+      const y = row.childY + route.childLane * CHANNEL;
+      const dots = route.groups.length > 1 ? route.groups.map(n => dot('family-dot',n.entryX,y,2.6)).join('') : '';
+      relationships.push('<g><title>Parent and child links</title>' + line('parent-edge',points) + dots + '</g>');
+      if (focus) {
+        focusSegments.push(points);
+        if (route.right && route.right.row === row) {
+          for (const parent of route.parents) {
+            if (route.groups.some(child => focus.highlightParentChild(parent.id,child.id))) focusSegments.push(marriageArm(route,parent));
+          }
+        }
+      }
+    }
+    for (const route of row.marriages) {
+      const points = marriageArm(route,route.left) + ' ' + marriageArm(route,route.right);
+      relationships.push('<g>' + line('marriage-edge',points) + familyMark(route.x,junctionY(route)) + '</g>');
+      if (pathIds) directLinks.set('spouse:' + pairKey(route.left.id,route.right.id),points);
+    }
+    for (const route of row.siblings) {
+      const points = siblingPoints(route);
+      if (focus) focusSegments.push(points);
+      relationships.push('<g><title>Sibling link</title>' + line('sibling-edge',points) + '</g>');
+      if (pathIds) directLinks.set('sibling:' + pairKey(route.left.id,route.right.id),points);
+    }
   }
-  exceptional.forEach(({ from, to, type }, index) => {
+  exceptional.forEach(({ from, to, type, outside, fromLane, toLane }) => {
     const edge = { marriage: 'marriage-edge', parent: 'parent-edge', sibling: 'sibling-edge' }[type];
-    const outside = width - 26 - 5 * (index % 8);
-    relationships.push('<g class="' + edgeClass(pairOnPath(from.id, to.id)) + '"><title>' + type +
-      ' link across generation rows</title>' + line('exceptional ' + edge, 'M ' + middle(from) + ' ' + bottom(from) +
-      ' V ' + (bottom(from) + 10) + ' H ' + outside + ' V ' + (bottom(to) + 10) + ' H ' + middle(to) +
-      ' V ' + bottom(to)) + '</g>');
+    const fromY = from.row.marriageY + fromLane * CHANNEL;
+    const toY = to.row.marriageY + toLane * CHANNEL;
+    const points = 'M ' + middle(from) + ' ' + bottom(from) + ' V ' + fromY + ' H ' + outside +
+      ' V ' + toY + ' H ' + middle(to) + ' V ' + bottom(to);
+    relationships.push('<g><title>' + type + ' link across generation rows</title>' + line('exceptional ' + edge, points) + '</g>');
+    if (focus && (type === 'sibling' || (type === 'parent' && focus.highlightParentChild(from.id,to.id)))) focusSegments.push(points);
+    if (pathIds) {
+      const key = pairKey(from.id,to.id);
+      directLinks.set((type === 'marriage' ? 'spouse' : type) + ':' + key, points);
+      if (type === 'parent') directLinks.set('child:' + key, points);
+    }
   });
   const cards = tree.people.filter(person => nodes.has(person.id)).map(person =>
-    personCard(person, nodes.get(person.id), tree.homeId === person.id, !standalone && selected === person.id, pathIds));
+    personCard(person, nodes.get(person.id), tree.homeId === person.id, !standalone && selected === person.id, highlighted, options.maleView,
+      person.id === focus?.root || person.id === path[0]?.id || person.id === path.at(-1)?.id));
+  const points = pathIds ? tracePoints(path,layout,directLinks) : focusSegments.join(' ');
+  const overlay = points ? '<g aria-hidden="true" pointer-events="none"><path class="trace-route trace-underlay" d="' +
+    points + '"/><path class="trace-route" d="' + points + '"/></g>' : '';
 
-  return '<svg xmlns="http://www.w3.org/2000/svg" class="tree-chart" width="' + width + '" height="' + height +
+  const caption = layout.caption;
+  const captionSvg = caption ? '<g class="trace-caption" fill="' + (dark ? '#eef2f6' : '#24362f') +
+    '"><text x="38" y="' + (caption.top + 20) + '" font-size="16" font-weight="700">Relationship trace</text>' +
+    caption.lines.map((text,i) => '<text x="38" y="' + (caption.top + 48 + i*24) +
+      '" font-size="16">' + escape(text) + '</text>').join('') + '</g>' : '';
+  const themeClass = highlighted ? (dark ? ' trace-dark' : ' trace-light') : '';
+  const statusClass = options.livingOnly ? ' living-only' : '';
+  return '<svg xmlns="http://www.w3.org/2000/svg" class="tree-chart' + themeClass + statusClass + '" width="' + width * scale + '" height="' + height * scale +
     '" viewBox="0 0 ' + width + ' ' + height + '" aria-label="Family tree chart">' +
-    '<style>' + chartStyle + '</style>' +
-    (standalone ? '<title>Family Tree</title><rect width="100%" height="100%" fill="#f8fbf9"/>' + exportLegend() : '') +
-    levels.join('') + relationships.join('') + cards.join('') + '</svg>';
+    '<style>' + chartStyle + (dark ? darkChart : '') + (options.maleView ? maleLineStyle(dark) : '') + '</style>' +
+    (standalone ? '<title>Family Tree</title><rect width="100%" height="100%" fill="' + (dark ? '#17191d' : '#ffffff') + '"/>' + exportLegend(options.maleView,focus) : '') +
+    levels.join('') + '<g' + (highlighted ? ' class="trace-context"' : '') + '>' + relationships.join('') +
+    '</g>' + overlay + cards.join('') + captionSvg + '</svg>';
 }
+
+const darkChart = `
+  .gene-label,.gene-count,.legend-text{fill:#bec6d2}
+  .gene-line{stroke:#464d58}
+  .marriage-edge,.marriage-junction{stroke:#ffc581}
+  .parent-edge{stroke:#6ce1cd}
+  .sibling-edge{stroke:#acafff}
+  .family-dot{fill:#6ce1cd;stroke:#17191d}
+  .person{--node-fill:#2b3038;--node-stroke:#717b89}
+  .gender-male{--node-fill:#213953;--node-stroke:#79baff;--gender-ink:#a9d3ff}
+  .gender-female{--node-fill:#482f43;--node-stroke:#ee98cf;--gender-ink:#ffc2ea}
+  .person-name{fill:#fff}
+  .person-date,.person-nickname,.person-status{fill:#d2d9e3}
+  .home .card,.person.selected .card,.person:hover .card{stroke:#7bf2cf}
+`;

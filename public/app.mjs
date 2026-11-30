@@ -1,11 +1,12 @@
 import {
   addRelative, blankTree, deletePerson, genderLabels, indexTree, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
-  newPerson, readTree, relationshipPath,
-  siblingsOf, unlinkFamilyChild, unlinkMarriage, validateTree,
+  newPerson, profileDate, recordedDate, directRelativeIds, relationshipPath,
+  siblingsOf, snapChildToMarriage, unlinkFamilyChild, unlinkMarriage, validateTree,
 } from './model.mjs';
-import { branchMembers, CARD_HEIGHT, CARD_WIDTH, layoutTree } from './layout.mjs';
-import { buildChart, fullName, generationName } from './chart.mjs';
-import { download, exportGedcom } from './exports.mjs';
+import { focusLineage, CARD_HEIGHT, CARD_WIDTH, layoutTree, maleLineView, relationshipTraceTree } from './layout.mjs';
+import { buildChart, exportLayout, fullName, generationName, traceReadout, withTraceCaption } from './chart.mjs';
+import { download, exportGedcom, exportChartImage, pngFits, viewBackup } from './exports.mjs';
+import { readFamilyFile } from './gedcom.mjs';
 import { exampleTree } from './demo.mjs';
 
 const el = id => document.getElementById(id);
@@ -20,14 +21,20 @@ const dialog = el('dialog');
 const form = el('dialog-form');
 
 let tree = blankTree();
-let savedTree = tree;
-let revision = 0;
-let loaded = false;
+let dirty = false;
 let example = false;
 let selected = null;
 let branch = null;
-let depth = Infinity;
+let maleRoot = null;
+let maleView = null;
+let focusView = null;
+function clearViews() {
+  maleRoot = null;
+  branch = null;
+}
 let path = [];
+let traceRelatives = false;
+let traceTree = null;
 let layout = null;
 let zoom = 1;
 let action = null;
@@ -35,6 +42,28 @@ let busy = false;
 let message = '';
 let problem = '';
 let drag = null;
+
+function preferenceSwitch(id) {
+  const input = el(id);
+  const key = 'family-tree.' + id;
+  try { input.checked = localStorage.getItem(key) === 'true'; } catch { /* Storage may be disabled. */ }
+  input.addEventListener('change', () => {
+    try { localStorage.setItem(key, String(input.checked)); } catch { /* Keep the setting for this session. */ }
+    render();
+  });
+  return input;
+}
+
+const livingOnly = preferenceSwitch('living-only');
+const highlightDirectRelations = preferenceSwitch('highlight-direct-relations');
+
+function chartOptions() {
+  return { path, maleView, focusView, livingOnly: livingOnly.checked, highlightDirectRelations: highlightDirectRelations.checked };
+}
+
+function currentChartTree() {
+  return traceTree || maleView?.tree || focusView?.tree || tree;
+}
 
 function getPerson(id) {
   return tree.people.find(person => person.id === id);
@@ -54,8 +83,7 @@ function announce(text, isError = false) {
 
 function renderNotice() {
   const notice = el('notice');
-  const pathText = path.map((step, i) =>
-    (i ? ' → ' + labels[step.relation] + ' → ' : '') + fullName(getPerson(step.id))).join('');
+  const pathText = path.length ? traceReadout(tree, path) : '';
   const conflict = layout?.conflicts.size ? 'Some links cross generation rows because the relationships imply different placements.' : '';
   notice.textContent = [problem || (example ? 'Fictional example. Edits here are temporary.' : ''), message, pathText, conflict]
     .filter(Boolean).join('  ·  ');
@@ -64,7 +92,9 @@ function renderNotice() {
     exit.type = 'button';
     exit.className = 'quiet-button';
     exit.textContent = 'Exit example';
-    exit.addEventListener('click', stopExample);
+    exit.addEventListener('click', () => {
+      if (!dirty || confirm('Discard edits to the example? Export a copy first to keep them.')) stopExample();
+    });
     notice.append(' ', exit);
   }
   if (path.length) {
@@ -72,54 +102,28 @@ function renderNotice() {
     clear.type = 'button';
     clear.className = 'quiet-button';
     clear.textContent = 'Clear trace';
-    clear.addEventListener('click', () => { path = []; render(); });
+    clear.addEventListener('click', () => { path = []; render('fit'); });
     notice.append(' ', clear);
   }
   notice.hidden = !notice.textContent;
   notice.classList.toggle('error', Boolean(problem));
 }
 
-async function load() {
-  try {
-    const result = await fetch('/api/tree');
-    const state = await result.json();
-    if (!result.ok) throw new Error(state.error);
-    tree = readTree(state.tree);
-    savedTree = tree;
-    revision = state.revision;
-    selected = tree.homeId;
-    loaded = true;
-    storage('Saved on this device');
-    render(tree.people.length ? 'home' : '');
-  } catch (error) {
-    storage('Could not load', true);
-    announce(error.message, true);
-    render();
-  }
+function warnBeforeClose(event) {
+  event.preventDefault();
+  event.returnValue = true;
 }
 
-async function commit(next) {
-  validateTree(next);
-  if (example) {
-    tree = next;
-    return;
-  }
-  storage('Saving…');
-  try {
-    const result = await fetch('/api/tree', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision, tree: next }),
-    });
-    const saved = await result.json();
-    if (!result.ok) throw new Error(saved.error);
-    revision = saved.revision;
-    tree = next;
-    savedTree = tree;
-    storage('Saved on this device');
-  } catch (error) {
-    storage('Change unsaved', true);
-    throw error;
-  }
+function markDirty(value) {
+  dirty = value;
+  if (value) window.addEventListener('beforeunload', warnBeforeClose);
+  else window.removeEventListener('beforeunload', warnBeforeClose);
+  storage(value ? 'Unexported edits · Export before closing' : 'Tab only · Export before closing', value);
+}
+
+function commit(next) {
+  tree = validateTree(next);
+  markDirty(tree.people.length > 0);
 }
 
 function applyZoom(next, preserve = true) {
@@ -129,7 +133,7 @@ function applyZoom(next, preserve = true) {
   const bounds = plane.getBoundingClientRect();
   const pointX = (bounds.left + plane.clientWidth / 2 - previous.left) / zoom;
   const pointY = (bounds.top + plane.clientHeight / 2 - previous.top) / zoom;
-  zoom = Math.max(0.08, Math.min(2.6, next));
+  zoom = Math.max(0.001, Math.min(3.5, next));
   svg.style.width = layout.width * zoom + 'px';
   svg.style.height = layout.height * zoom + 'px';
   el('zoom-value').textContent = Math.round(zoom * 100) + '%';
@@ -152,41 +156,57 @@ function centre(id, minZoom = 0.7) {
   const bounds = plane.getBoundingClientRect();
   const box = chart.querySelector('svg').getBoundingClientRect();
   plane.scrollLeft += box.left + (node.x + CARD_WIDTH / 2) * zoom - bounds.left - plane.clientWidth / 2;
-  plane.scrollTop += box.top + (node.row.y + CARD_HEIGHT / 2) * zoom - bounds.top - plane.clientHeight / 2;
+  plane.scrollTop += box.top + (node.y + CARD_HEIGHT / 2) * zoom - bounds.top - plane.clientHeight / 2;
 }
 
 function render(view = '') {
+  maleView = maleRoot ? maleLineView(tree, maleRoot) : null;
+  focusView = branch ? focusLineage(tree,branch) : null;
+  if (focusView && selected && !focusView.visible.has(selected)) selected = branch;
+  traceTree = path.length ? relationshipTraceTree(tree, path, traceRelatives) : null;
+  const chartTree = currentChartTree();
   const havePeople = tree.people.length > 0;
   const person = getPerson(selected);
   const focusedCard = document.activeElement?.dataset.person;
   const previousCard = !view && selected && chart.querySelector('[data-person="' + selected + '"]')?.getBoundingClientRect();
-  el('empty').hidden = havePeople || !loaded;
+  el('empty').hidden = havePeople;
   el('scrollplane').hidden = !havePeople;
   el('zoom-controls').hidden = !havePeople;
   el('search-wrap').hidden = !havePeople;
-  el('compare').hidden = !havePeople;
+  el('compare').classList.toggle('active', Boolean(traceTree));
+  el('compare').setAttribute('aria-pressed', String(Boolean(traceTree)));
   el('compare').disabled = tree.people.length < 2;
   el('centre-home').disabled = !havePeople;
+  el('centre-home').querySelector('span').textContent = traceTree ? 'Find first person' : maleView ? 'Find selected ancestor' : focusView ? 'Find focus person' : 'Find starting person';
+  el('male-line').disabled = !person && !maleView;
+  el('male-line').classList.toggle('active', Boolean(maleView));
+  el('male-line').setAttribute('aria-pressed', String(Boolean(maleView)));
+  el('male-line-key').hidden = !maleView;
+  el('focus-options').hidden = !focusView;
+  el('focus-key').hidden = !focusView || !highlightDirectRelations.checked;
   el('focus-branch').disabled = !person;
-  el('whole-tree').classList.toggle('active', !branch);
+  el('whole-tree').classList.toggle('active', !branch && !maleView && !traceTree);
   el('focus-branch').classList.toggle('active', Boolean(branch));
-  el('whole-tree').setAttribute('aria-pressed', String(!branch));
+  el('whole-tree').setAttribute('aria-pressed', String(!branch && !maleView && !traceTree));
   el('focus-branch').setAttribute('aria-pressed', String(Boolean(branch)));
-  for (const id of ['download-backup', 'export-gedcom', 'export-svg', 'print-chart']) el(id).disabled = !havePeople;
-  el('restore-backup').disabled = !loaded || example;
+  for (const id of ['download-backup', 'export-gedcom', 'export-view-json', 'export-svg', 'print-chart']) el(id).disabled = !havePeople;
 
-  const visible = branch ? branchMembers(tree, branch, depth) : null;
-  layout = havePeople ? layoutTree(tree, visible) : null;
-  const count = visible ? visible.size : tree.people.length;
+  const visible = traceTree ? new Set(traceTree.people.map(p => p.id)) :
+    focusView?.visible;
+  layout = havePeople ? layoutTree(maleView?.tree || tree, visible, chartTree, focusView?.highlighted) : null;
+  const count = visible ? visible.size : chartTree.people.length;
   el('tree-summary').textContent = layout
     ? (visible ? 'Showing ' : '') + plural(count, 'person', 'people') + ' across ' +
-      plural(layout.rows.length, 'generation', 'generations') + (visible ? ' in this branch.' : '.')
+      plural(new Set(layout.rows.map(r => r.level)).size, 'generation', 'generations') + (visible ? ' in this branch.' : '.')
     : 'Start with yourself and add relatives one at a time.';
   renderSidebar(person);
+  if (maleView) el('tree-summary').textContent = 'Male line of ' + fullName(getPerson(maleRoot)) + ' · ' + plural(count, 'person', 'people');
+  if (focusView) el('tree-summary').textContent = 'Focus on ' + fullName(getPerson(branch)) + ' · ' + plural(count, 'person', 'people');
+  if (traceTree) el('tree-summary').textContent = 'Relationship trace · ' + plural(count, 'person', 'people');
   if (layout) {
     const left = plane.scrollLeft;
     const top = plane.scrollTop;
-    chart.innerHTML = buildChart(tree, layout, { selected, path });
+    chart.innerHTML = buildChart(chartTree, layout, { ...chartOptions(), selected });
     applyZoom(zoom, false);
     if (view === 'fit') fit();
     else if (view === 'home') centre(tree.homeId);
@@ -211,16 +231,24 @@ function renderSidebar(person) {
     sidebar.replaceChildren();
     return;
   }
-  const index = indexTree(tree);
+  const sidebarTree = traceTree || maleView?.tree || tree;
+  const index = indexTree(sidebarTree);
   const { id } = person;
   const family = index.origin.get(id);
   const parents = family?.parents || [];
   const spouses = index.unions.get(id).flatMap(group => group.parents.filter(relative => relative !== id));
   const children = index.unions.get(id).flatMap(group => group.children);
-  const siblings = siblingsOf(tree, id, index);
-  const relatives = [['Parents', parents], ['Siblings', siblings], ['Spouses', spouses], ['Children', children]];
+  const siblings = siblingsOf(sidebarTree, id, index);
+  const relatives = [
+    ['Parents', focusView ? parents.filter(parent => focusView.highlightParentChild(parent,id)) : parents],
+    ['Siblings', focusView ? siblings.filter(sibling => id === branch || sibling === branch) : siblings],
+    ['Spouses', focusView ? spouses.filter(spouse => focusView.line.has(id) || focusView.line.has(spouse) ||
+      focusView.siblings.has(id) || focusView.siblings.has(spouse)) : spouses],
+    ['Children', focusView ? children.filter(child => focusView.highlightParentChild(id,child)) : children],
+  ];
   const groups = relatives.filter(([, ids]) => ids.length).map(([label, ids]) =>
-    '<div class="relative-group"><em>' + label + '</em>' + ids.map(id =>
+    '<div class="relative-group"><em>' + label + '</em>' + ids.map(id => maleView?.daughters.has(id)
+      ? '<span class="subtle">' + escape(fullName(index.people.get(id))) + '</span>' :
       '<button class="relative-link" type="button" data-jump="' + id + '">' + escape(fullName(index.people.get(id))) + '</button>').join('') + '</div>');
   const generation = layout?.nodes.get(id)?.row.level;
   sidebar.innerHTML =
@@ -233,22 +261,27 @@ function renderSidebar(person) {
       .filter(Boolean).map(escape).join(' · ') + '</p>' : '') +
     (person.nicknames.length ? '<section><h3 class="subhead">' + (person.nicknames.length === 1 ? 'Nickname' : 'Nicknames') +
       '</h3><ul class="nicknames">' + person.nicknames.map(nickname => '<li>' + escape(nickname) + '</li>').join('') + '</ul></section>' : '') +
-    '<section><h3 class="subhead">Add a relative</h3><div class="relative-buttons">' +
+    (person.seniority ? '<p class="subtle">Sibling order · ' + person.seniority + '</p>' : '') +
+    (maleView || traceTree ? '' : '<section><h3 class="subhead">Add a relative</h3><div class="relative-buttons">' +
     Object.keys(labels).map(type => '<button class="button secondary" type="button" data-act="' + type + '"' +
+      (type === 'spouse' && spouses.length ? ' disabled title="A spouse is already recorded"' : '') +
       (type === 'parent' && parents.length === 2 ? ' disabled title="Two parents already recorded"' : '') +
       '><span aria-hidden="true">＋</span>' + labels[type][0].toUpperCase() + labels[type].slice(1) + '</button>').join('') +
-    '</div></section>' +
+    '</div></section>') +
     '<section><h3 class="subhead">Immediate family</h3>' +
     (groups.join('') || '<p class="subtle">No relatives linked yet.</p>') + '</section>' +
     (person.notes ? '<section><h3 class="subhead">Notes</h3><p class="note">' + escape(person.notes) + '</p></section>' : '') +
-    '<section class="person-actions"><button class="quiet-button" type="button" data-act="edit">Edit person</button>' +
+    (maleView || traceTree ? '' : '<section class="person-actions"><button class="quiet-button" type="button" data-act="edit">Edit person</button>' +
+    (parents.length === 1 && index.unions.get(parents[0]).some(group => group.parents.length === 2)
+      ? '<button class="quiet-button" type="button" data-act="snap">Snap to marriage</button>' : '') +
     (groups.length ? '<button class="quiet-button" type="button" data-act="links">Manage links</button>' : '') +
     (tree.homeId !== id ? '<button class="quiet-button" type="button" data-act="home">Make starting person</button>' : '') +
-    '<button class="quiet-button danger" type="button" data-act="delete">Delete person</button></section>';
+    '<button class="quiet-button danger" type="button" data-act="delete">Delete person</button></section>');
 }
 
 function jump(id) {
-  if (branch && !layout?.nodes.has(id)) branch = null;
+  if (maleView && (!layout.nodes.has(id) || maleView.daughters.has(id))) return;
+  if (!layout?.nodes.has(id)) branch = null;
   selected = id;
   render('selection');
 }
@@ -259,6 +292,7 @@ function openDialog(title, submit, inner, callback) {
   el('dialog-submit').textContent = submit;
   el('dialog-content').innerHTML = inner;
   el('dialog-error').hidden = true;
+  form.autocomplete = 'off';
   dialog.showModal();
   el('dialog-content').querySelector('input, select, textarea')?.focus();
 }
@@ -296,23 +330,60 @@ function personFields(person = {}) {
   const field = (name, value, label, max, required = false, placeholder = '') =>
     '<label class="field">' + label + '<input name="' + name + '" value="' + escape(value || '') + '" maxlength="' + max +
     '"' + (required ? ' required' : '') + (placeholder ? ' placeholder="' + placeholder + '"' : '') + '></label>';
-  const nicknameFields = Array.from({ length: MAX_NICKNAMES }, (_, index) =>
-    field('nickname', person.nicknames?.[index], 'Nickname ' + (index + 1), MAX_NICKNAME_LENGTH)).join('');
+  const nicknameFields = (person.nicknames?.length ? person.nicknames : ['']).map(value =>
+    field('nickname', value, 'Nickname', MAX_NICKNAME_LENGTH)).join('');
+  function dateFields(key, label) {
+    const raw = person[key] || '';
+    const match = recordedDate.exec(raw);
+    const input = (part, value) => '<input aria-label="' + label + ' ' + part + '" name="' + key + part +
+      '" ' + (part === 'YYYY' ? 'pattern="(-[0-9]+|[0-9]{4})" maxlength="94" title="YYYY or a negative year for BCE"' : 'inputmode="numeric" pattern="[0-9]{4}" maxlength="4"') + ' placeholder="' + part + '" value="' + value + '">';
+    return '<fieldset class="field date-fields" data-date="' + key + '"' + (key === 'died' && person.status !== 'deceased' ? ' disabled' : '') + '><legend>' + label + '</legend><div class="date-pair">'  + input('YYYY', match?.[1] || '') +
+      input('MMDD', (match?.[2] || '') + (match?.[3] || '')) + '</div>' +
+      (raw && !match ? '<label><input type="checkbox" name="clear' + key + '"> Clear previous date · ' + escape(raw) + '</label>' : '') + '</fieldset>';
+  }
   return '<div class="form-fields"><div class="form-row">' +
-    field('name', person.name, 'Given name(s)', 120, true) + field('surname', person.surname, 'Family name', 100) +
+    field('name', person.name, 'Given name(s)', 120) + field('surname', person.surname, 'Family name', 100) +
     '</div><div class="form-row"><label class="field">Gender<select name="gender"><option value="">Unspecified</option>' +
     Object.entries(genderLabels).map(([value, label]) => '<option value="' + value + '"' +
       (value === person.gender ? ' selected' : '') + '>' + label + '</option>').join('') +
     '</select></label><label class="field">Life status<select name="status">' + Object.entries(statusLabels).map(([value, label]) =>
       '<option value="' + value + '"' + (value === person.status ? ' selected' : '') + '>' + escape(label.slice(2)) + '</option>').join('') +
-    '</select></label></div><div class="form-row">' + field('born', person.born, 'Birth date', 100, false, 'e.g. 1967 or 1967-04-18') +
-    field('died', person.died, 'Death date', 100, false, 'e.g. 2022') +
+    '</select></label></div><div class="form-row">' + dateFields('born', 'Birth') + dateFields('died', 'Death') +
     '</div><div class="nickname-fields">' + nicknameFields +
-    '</div><label class="field">Notes and sources<textarea name="notes" maxlength="4000" rows="3">' +
+    '</div><button class="quiet-button" type="button" id="more-nickname"' + (person.nicknames?.length === 3 ? ' hidden' : '') +
+    '>＋ Add another nickname</button><label class="field">Sibling order (1 = eldest)<input type="number" min="1" step="1" name="seniority" value="' +
+    (person.seniority || '') + '"></label><label class="field">Notes and sources<textarea name="notes" maxlength="4000" rows="3">' +
     escape(person.notes || '') + '</textarea></label></div>';
 }
 
+form.addEventListener('click', event => {
+  if (event.target.id !== 'more-nickname') return;
+  const group = form.querySelector('.nickname-fields');
+  if (group.children.length >= MAX_NICKNAMES) return;
+  const field = group.firstElementChild.cloneNode(true);
+  field.querySelector('input').value = '';
+  group.append(field);
+  field.querySelector('input').focus();
+  event.target.hidden = group.children.length >= MAX_NICKNAMES;
+});
+form.addEventListener('change', event => {
+  if (event.target.name === 'status') form.querySelector('[data-date="died"]').disabled = event.target.value !== 'deceased';
+});
+
 function personFromForm(fields, id) {
+  for (const key of ['born','died']) {
+    if (key === 'died' && fields.get('status') !== 'deceased') {
+      const old = id && getPerson(id);
+      fields.set('died', old?.status === 'unknown' && fields.get('status') === 'unknown' ? old.died : '');
+      continue;
+    }
+    const year = fields.get(key + 'YYYY'), day = fields.get(key + 'MMDD');
+    const old = id && getPerson(id)?.[key];
+    const legacy = old && !recordedDate.test(old);
+    const entered = day ? year + '-' + day.slice(0,2) + '-' + day.slice(2) : year;
+    const keepPrevious = old && (old === entered || (legacy && !year && !day && !fields.has('clear' + key)));
+    fields.set(key, keepPrevious ? old : profileDate(year, day));
+  }
   return newPerson({ ...Object.fromEntries(fields), nicknames: fields.getAll('nickname') }, id);
 }
 
@@ -336,7 +407,7 @@ function openPerson(person) {
       next.people.push(updated);
       next.homeId = updated.id;
     }
-    await commit(next);
+    commit(next);
     selected = updated.id;
     announce('');
     render(person ? '' : 'home');
@@ -346,20 +417,20 @@ function openPerson(person) {
 function openRelative(type, anchor) {
   const index = indexTree(tree);
   const marriages = index.unions.get(anchor.id).filter(family => family.parents.length === 2);
-  const existing = peopleOptions([anchor.id]);
+  const existing = peopleOptions([...directRelativeIds(tree, anchor.id, index)]);
   const second = index.origin.get(anchor.id)?.parents.length === 1;
   let prefix = '';
-  if (type === 'child' && marriages.length) {
+  if (type === 'child' && marriages.length > 1) {
     prefix = plainSelect('family', 'Show this child under', marriages.map(family =>
       '<option value="' + family.id + '">Marriage with ' + escape(fullName(getPerson(family.parents.find(id => id !== anchor.id)))) +
-      '</option>').join('') + '<option value="single">Only ' + escape(fullName(anchor)) + ' as known parent</option>');
+      '</option>').join(''));
   }
   if (type === 'parent' && second) {
     prefix = '<p class="dialog-help">Adding a second parent places this person under a marriage between both parents. '
-      + 'This change applies to ' + escape(fullName(anchor)) + '.</p>';
+      + 'Children recorded under either parent will join the marriage.</p>';
   }
   if (type === 'spouse') {
-    prefix = '<p class="dialog-help">This creates a marriage. You can then add children to that marriage.</p>';
+    prefix = '<p class="dialog-help">Children already linked to either person will join this marriage.</p>';
   }
   const link = existing ? '<label class="link-option"><input id="link-existing" type="checkbox"> Link a person already in the tree</label>' +
     '<div id="existing-fields" hidden>' + plainSelect('existing', 'Choose a person', existing) + '</div>' : '';
@@ -372,11 +443,11 @@ function openRelative(type, anchor) {
     if (!linking) next.people.push(relative);
     const choice = fields.get('family');
     addRelative(next, anchor.id, type, relative.id, { familyId: choice && choice !== 'single' ? choice : null });
-    await commit(next);
-    selected = anchor.id;
+    commit(next);
+    selected = relative.id;
     path = [];
     announce(fullName(relative) + ' linked as ' + type + '.');
-    render();
+    render('selection');
   });
   if (existing) {
     const checkbox = el('link-existing');
@@ -425,7 +496,7 @@ function openManagement(person) {
   async fields => {
     const next = structuredClone(tree);
     items[Number(fields.get('link'))].apply(next);
-    await commit(next);
+    commit(next);
     path = [];
     announce('Relationship link removed.');
     render();
@@ -445,12 +516,24 @@ el('sidebar').addEventListener('click', event => {
     openRelative(mode, person);
   } else if (mode === 'edit') {
     openPerson(person);
+  } else if (mode === 'snap') {
+    const index = indexTree(tree);
+    const parent = index.origin.get(person.id).parents[0];
+    const choices = index.unions.get(parent).filter(f => f.parents.length === 2).map(f =>
+      '<option value="' + f.id + '">' + f.parents.map(id => escape(fullName(getPerson(id)))).join(' and ') + '</option>');
+    openDialog('Snap child to marriage', 'Snap to marriage', plainSelect('pair','Recorded parents',choices.join('')), async fields => {
+      const next = structuredClone(tree);
+      snapChildToMarriage(next, person.id, fields.get('pair'));
+      commit(next);
+      announce('Child connected to the marriage.');
+      render('selection');
+    });
   } else if (mode === 'links') {
     openManagement(person);
   } else if (mode === 'home') {
     openDialog('Change the starting person', 'Set starting person', '<p class="dialog-help">Generation rows will be numbered relative to ' +
       escape(fullName(person)) + '.</p>', async () => {
-      await commit({ ...tree, homeId: person.id });
+      commit({ ...tree, homeId: person.id });
       branch = null;
       announce('Starting person updated.');
       render('home');
@@ -460,7 +543,7 @@ el('sidebar').addEventListener('click', event => {
       'Other people will stay in the tree.</p>', async () => {
       const next = structuredClone(tree);
       deletePerson(next, person.id);
-      await commit(next);
+      commit(next);
       selected = tree.homeId;
       path = [];
       branch = null;
@@ -471,18 +554,20 @@ el('sidebar').addEventListener('click', event => {
 });
 
 function stopExample() {
+  clearViews();
   example = false;
-  tree = savedTree;
+  tree = blankTree();
   selected = tree.homeId;
   path = [];
   branch = null;
   zoom = 1;
-  storage('Saved on this device');
+  markDirty(false);
   announce('');
   render(tree.homeId ? 'home' : '');
 }
 
 el('show-example').addEventListener('click', () => {
+  clearViews();
   example = true;
   tree = exampleTree();
   selected = tree.homeId;
@@ -491,38 +576,43 @@ el('show-example').addEventListener('click', () => {
   render('fit');
 });
 el('create-home').addEventListener('click', () => openPerson());
-el('centre-home').addEventListener('click', () => jump(tree.homeId));
-el('whole-tree').addEventListener('click', () => { branch = null; announce(''); render('fit'); });
-el('focus-branch').addEventListener('click', () => {
-  openDialog('Focus a branch', 'Show branch', '<p class="dialog-help">Show close relatives of ' +
-    escape(fullName(getPerson(selected))) + ' and hide the rest of the tree from this view.</p>' +
-    plainSelect('depth', 'Ancestor and descendant depth', ['All generations', '1 generation', '2 generations', '3 generations']
-      .map((label, i) => '<option value="' + i + '">' + label + '</option>').join('')), fields => {
-    branch = selected;
-    depth = Number(fields.get('depth')) || Infinity;
-    path = [];
-    announce('');
-    render('fit');
-  });
-});
-
+el('centre-home').addEventListener('click', () => jump(path[0]?.id || maleRoot || branch || tree.homeId));
+el('whole-tree').onclick = () => { maleRoot = branch = null; path = []; announce(''); render('fit'); };
+el('male-line').onclick = () => {
+  if (!maleView || maleView.line.has(selected)) maleRoot = selected;
+  selected = maleRoot; branch = null; path = [];
+  hideSearch(); announce(''); render('fit');
+};
+el('focus-branch').onclick = () => {
+  maleRoot = null;
+  branch = selected; path = []; announce(''); render('fit');
+};
 el('compare').addEventListener('click', () => {
-  const from = selected || tree.homeId;
-  const options = peopleOptions();
+  const placeholder = '<option value="" disabled selected>--select--</option>';
+  const options = placeholder + peopleOptions();
   openDialog('Trace a relationship', 'Show connection', '<div class="form-fields">' +
-    plainSelect('from', 'First person', options) + plainSelect('to', 'Second person', peopleOptions([from])) + '</div>', fields => {
+    plainSelect('from', 'First person', options) + plainSelect('to', 'Second person', options) +
+    plainSelect('scope', 'Show in diagram', '<option value="path">Intermediate Nodes Only</option>' +
+      '<option value="relatives">Show Siblings and Spouses too</option>') + '</div>', fields => {
     if (fields.get('from') === fields.get('to')) throw new Error('Choose two different people.');
     const found = relationshipPath(tree, fields.get('from'), fields.get('to'));
     if (!found.length) throw new Error('These two people are not connected in the recorded tree.');
+    maleRoot = null;
+    traceRelatives = fields.get('scope') === 'relatives';
     path = found;
     branch = null;
     selected = fields.get('from');
+    hideSearch();
     announce('');
     render('fit');
   });
-  const first = form.elements.from;
-  first.value = from;
-  first.addEventListener('change', () => { form.elements.to.innerHTML = peopleOptions([first.value]); });
+  const { from, to, scope } = form.elements;
+  if (path.length) scope.value = traceRelatives ? 'relatives' : 'path';
+  from.addEventListener('change', () => {
+    const previous = to.value;
+    to.innerHTML = placeholder + peopleOptions([from.value]);
+    to.value = previous === from.value ? '' : previous;
+  });
 });
 
 const search = el('search');
@@ -534,7 +624,8 @@ function hideSearch() {
 function showSearch() {
   const query = search.value.trim().toLocaleLowerCase();
   if (!query) return hideSearch();
-  const matches = tree.people.map(person => ({ person, nickname: person.nicknames.find(value => value.toLocaleLowerCase().includes(query)) }))
+  const searchable = traceTree?.people || focusView?.tree.people || (maleView ? maleView.tree.people.filter(p => !maleView.daughters.has(p.id)) : tree.people);
+  const matches = searchable.map(person => ({ person, nickname: person.nicknames.find(value => value.toLocaleLowerCase().includes(query)) }))
     .filter(({ person, nickname }) => nickname || fullName(person).toLocaleLowerCase().includes(query)).slice(0, 10);
   results.innerHTML = matches.map(({ person, nickname }) => '<button type="button" data-find="' + person.id + '">' +
     escape(fullName(person)) + (nickname || person.born ? ' <small>' + escape(nickname || person.born) + '</small>' : '') + '</button>').join('') ||
@@ -551,6 +642,21 @@ search.addEventListener('keydown', event => {
     results.querySelector('button')?.focus();
   }
   if (event.key === 'Enter' && !results.hidden) results.querySelector('button')?.click();
+});
+results.addEventListener('keydown', event => {
+  const button = event.target.closest('[data-find]');
+  if (!button) return;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    button.nextElementSibling?.focus();
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    (button.previousElementSibling || search).focus();
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    search.focus();
+    hideSearch();
+  }
 });
 results.addEventListener('click', event => {
   const button = event.target.closest('[data-find]');
@@ -610,36 +716,71 @@ function fileAction(id, callback) {
     callback();
   });
 }
-fileAction('download-backup', () => download('family-tree.json', 'application/json', JSON.stringify(tree, null, 2) + '\n'));
-fileAction('export-gedcom', () => download('family-tree.ged', 'text/plain;charset=utf-8', exportGedcom(tree)));
-fileAction('export-svg', () => download('family-tree.svg', 'image/svg+xml', buildChart(tree, layout, { standalone: true, path })));
-fileAction('print-chart', () => {
-  el('print-area').innerHTML = buildChart(tree, layout, { standalone: true, path });
-  window.print();
+fileAction('download-backup', () => {
+  download('family-tree.json', 'application/json', JSON.stringify(tree, null, 2) + '\n');
+  markDirty(false);
 });
+fileAction('export-view-json', () => {
+  try {
+    const backup = viewBackup(currentChartTree(), path[0]?.id || branch, maleView?.daughters);
+    download('family-tree-current-view.json', 'application/json', JSON.stringify(backup, null, 2) + '\n');
+    if (!branch && !maleView && !traceTree) markDirty(false);
+  } catch (error) { announce(error.message, true); }
+});
+fileAction('export-gedcom', () => openDialog('Export GEDCOM 7.0', 'Export GEDCOM', '<p>GEDCOM includes names, nicknames, notes and ordered children. Other tools may interpret sibling links, living status and names differently. Exact sibling ranks and app-specific fields are preserved by the full JSON export.</p>', () => {
+  download('family-tree.ged', 'text/plain;charset=utf-8', exportGedcom(tree));
+  markDirty(false);
+}));
+function exportCurrentChart(theme, scale = 1) {
+  const chartTree = currentChartTree();
+  const dimensions = withTraceCaption(exportLayout(layout), path.length ? traceReadout(chartTree, path) : '');
+  const svg = buildChart(chartTree, dimensions, { ...chartOptions(), standalone: true, theme, scale });
+  return { svg, dimensions };
+}
+fileAction('export-svg', () => {
+  const dimensions = withTraceCaption(exportLayout(layout), path.length ? traceReadout(tree, path) : '');
+  const scales = [4,2,1].filter(scale => pngFits(dimensions,scale));
+  const formats = scales.map(scale => '<option value="' + scale + '">PNG · ' +
+    Math.ceil(dimensions.width*scale) + ' × ' + Math.ceil(dimensions.height*scale) + ' px</option>').join('') +
+    (scales.length ? '' : '<option disabled>PNG exceeds the size limit</option>') + '<option value="svg">Scalable SVG</option>';
+  openDialog('Export current chart', 'Download', plainSelect('format','Image format',formats) +
+    plainSelect('theme','Background','<option value="light">Light · White</option><option value="dark">Dark · Charcoal</option>'), async fields => {
+    const format = fields.get('format');
+    const { svg } = exportCurrentChart(fields.get('theme'), format === 'svg' ? 4 : 1);
+    await exportChartImage(svg, dimensions, format === 'svg' ? 'svg' : 'png', Number(format));
+  });
+});
+fileAction('print-chart', () => window.print());
+window.addEventListener('beforeprint', () => {
+  if (layout) el('print-area').innerHTML = exportCurrentChart('light').svg;
+});
+window.addEventListener('afterprint', () => el('print-area').replaceChildren());
 const backup = el('backup-file');
 fileAction('restore-backup', () => backup.click());
+el('open-file').onclick = () => backup.click();
 backup.addEventListener('change', async () => {
   const file = backup.files[0];
   backup.value = '';
   if (!file) return;
   try {
-    if (file.size > 80 * 1024 * 1024) throw new Error('This backup is too large.');
-    const next = readTree(JSON.parse((await file.text()).replace(/^\uFEFF/, '')));
-    const description = 'Restore ' + plural(next.people.length, 'person', 'people') + ' from ' + file.name + '?';
-    openDialog('Restore backup', 'Restore tree', '<p class="dialog-help">' + escape(description) +
-      (tree.people.length ? ' This replaces the current tree.' : '') + '</p>', async () => {
-      await commit(next);
+    const { tree: next, gedcom } = await readFamilyFile(file);
+    const description = 'Open ' + plural(next.people.length, 'person', 'people') + ' from ' + file.name + '?';
+    openDialog('Open tree', 'Open tree', '<p>' + escape(description) + '</p>' +
+      (gedcom ? '<p>Imports genealogy profiles and family links. Two-parent families appear as married pairs. Additional GEDCOM events, media, alternate names and source records are outside this model. Keep your original file.</p>' : '') +
+      (tree.people.length ? '<p>This replaces the tree in this tab. Export any edits you want to keep first.</p>' : ''), () => {
+      tree = next;
+      example = false;
+      markDirty(false);
+      clearViews();
       selected = tree.homeId;
       branch = null;
       path = [];
-      announce('Backup restored.');
+      announce('Tree opened in this tab.');
       render('home');
     });
   } catch (error) {
-    announce('Could not restore this backup. ' + error.message, true);
+    announce('Could not open this file. ' + error.message, true);
   }
 });
 
 render();
-load();

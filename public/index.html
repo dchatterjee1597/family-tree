@@ -3,47 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>Family Tree</title>
+  <meta name="color-scheme" content="dark">
+  <title>Family Tree Visualiser v1.2</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%23d9ebdf'/%3E%3Cpath d='M18 26v-9m0 4h-7v-6m7 6h7v-6' fill='none' stroke='%23295b4a' stroke-width='2'/%3E%3Cpath d='M11 12h.01m7 3h.01m7-3h.01m-7 14h.01' stroke='%23295b4a' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.mjs"></script>
+  <script type="module" src="/desktop.mjs"></script>
 </head>
-<body>
+<body class="desktop-pending">
+  <section id="desktop-error" role="alert" hidden><h2>Desktop browser required</h2><p>Open this app in a desktop window at least 1024 pixels wide and 600 pixels high.</p></section>
   <header class="topbar">
     <div class="brand">
       <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="10" fill="#d9ebdf"/><path d="M18 24v-8m0 4h-7v-5m7 5h7v-5" fill="none" stroke="#295b4a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="13" r="2.5" fill="#295b4a"/><circle cx="25" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="26" r="2.5" fill="#295b4a"/></svg>
-      <span>Family Tree</span>
+      <h1>Family Tree Visualiser <small>v1.2</small></h1>
     </div>
     <div class="topbar-right">
-      <span id="storage-state" role="status" class="storage-state"><i></i><span>Connecting…</span></span>
+      <span id="storage-state" role="status" class="storage-state"><i></i><span>Tab only · Export before closing</span></span>
       <details id="file-menu" class="menu">
-        <summary class="button top-button">Files <span aria-hidden="true">⌄</span></summary>
+        <summary class="button top-button">Export...</summary>
         <div class="menu-panel">
-          <button type="button" id="download-backup">Download backup <span>JSON</span></button>
-          <button type="button" id="restore-backup">Restore a backup <span>JSON</span></button>
+          <button type="button" id="download-backup">Download full backup <span>JSON</span></button>
+          <button type="button" id="restore-backup">Open a tree <span>JSON / GEDCOM</span></button>
           <hr>
-          <button type="button" id="export-gedcom">Export genealogy <span>GEDCOM</span></button>
-          <button type="button" id="export-svg">Export current chart <span>SVG</span></button>
-          <button type="button" id="print-chart">Print or save as PDF</button>
+          <button type="button" id="export-gedcom">Export full genealogy <span>GEDCOM 7.0</span></button>
+          <button type="button" id="export-view-json">Export current view <span>JSON</span></button>
+          <button type="button" id="export-svg">Export current chart <span>PNG / SVG</span></button>
+          <button type="button" id="print-chart">Print / Save as PDF</button>
         </div>
       </details>
     </div>
   </header>
 
   <main class="workspace">
-    <section class="heading" aria-labelledby="tree-title">
+    <section class="heading" aria-label="Chart tools">
       <div>
-        <h1 id="tree-title">Your family tree</h1>
+
         <p id="tree-summary">Start with yourself and add relatives one at a time.</p>
       </div>
       <div class="heading-actions">
+        <label class="view-toggle"><input type="checkbox" role="switch" id="living-only" autocomplete="off"> Living Only</label>
         <div class="search" id="search-wrap" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
           <input id="search" type="search" placeholder="Find a person" aria-label="Find a person" autocomplete="off" aria-controls="search-results" aria-expanded="false">
           <div id="search-results" class="search-results" hidden></div>
         </div>
-        <button type="button" id="compare" class="button secondary" hidden>Trace relationship</button>
       </div>
     </section>
 
@@ -52,8 +54,11 @@
         <div class="canvas-bar">
           <div class="view-controls">
             <button type="button" class="tab active" id="whole-tree">Full tree</button>
-            <button type="button" class="tab" id="focus-branch" disabled>Focus branch</button>
+            <button type="button" class="tab" id="focus-branch" disabled>Focus</button>
+            <button type="button" class="tab" id="male-line" disabled>Male line</button>
+            <button type="button" class="tab" id="compare" disabled>Trace Relationship</button>
           </div>
+          <label class="view-toggle" id="focus-options" hidden><input type="checkbox" role="switch" id="highlight-direct-relations" autocomplete="off"> Highlight Direct Relations</label>
           <button class="quiet-button" id="centre-home" type="button" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
             <span>Find starting person</span>
@@ -78,6 +83,7 @@
             <p>Add yourself first. Then add parents, siblings, spouses and children from any person’s card.</p>
             <div class="empty-actions">
               <button class="button primary" type="button" id="create-home">Add myself</button>
+              <button class="button secondary" type="button" id="open-file">Open a tree</button>
               <button class="button secondary" type="button" id="show-example">Explore an example</button>
             </div>
           </div>
@@ -96,6 +102,8 @@
           <span><i class="sample explicit"></i> Sibling link</span>
           <span><i class="gender-swatch male"></i> Male</span>
           <span><i class="gender-swatch female"></i> Female</span>
+          <span id="male-line-key" hidden>Outlined · Direct line &nbsp; Grey · Daughter</span>
+          <span id="focus-key" hidden>Gold links · Direct lineage and siblings &nbsp; Double outline · Focus person</span>
         </footer>
       </div>
       <aside id="sidebar" class="sidebar" aria-label="Person details" hidden></aside>
@@ -103,7 +111,7 @@
     <div id="print-area" aria-hidden="true"></div>
   </main>
 
-  <input type="file" id="backup-file" accept="application/json,.json" hidden>
+  <input type="file" id="backup-file" accept=".json,.ged,.gedcom,application/json" hidden>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="dialog-form">
       <div class="dialog-heading">

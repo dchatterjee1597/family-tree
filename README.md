@@ -1,6 +1,6 @@
-# Family Tree
+# Family Tree Visualiser v1.2
 
-A private browser app for building a family tree from one starting person. It runs on your computer with Node.js 22 or newer and has no dependencies to install.
+A desktop browser app for building or opening a family tree in a single tab. It runs on your computer with Node.js 22 or newer and has no dependencies to install.
 
 ## Run on Windows
 
@@ -12,31 +12,38 @@ npm start
 
 Open [http://127.0.0.1:4173](http://127.0.0.1:4173) and keep the terminal running while you use the app. Press Ctrl+C in the terminal to stop it. If the port is busy, set `$env:FAMILY_TREE_PORT = '4174'` before starting and open the address printed in the terminal.
 
+Use a desktop browser with a viewport of at least 1024 × 600 CSS pixels. A smaller window pauses the workspace until enlarged. Each tab starts empty. The server only serves application files. Tree contents stay in browser memory. Only the two display preferences are remembered.
+
 ## Build your tree
 
 1. Choose **Add myself** to enter the starting person. **Explore an example** opens a fictional tree with four generations. Edits to the example are temporary.
 2. Select a card and add a parent, sibling, spouse or child. Use **Link a person already in the tree** when their record already exists.
-3. Add both parents to a person to place them under their parents’ marriage. Adding a second parent applies to that person. For each sibling whose second parent you know, add that parent from their card or add them as a child of the marriage when you first create their record.
-4. When adding a child to someone whose spouse is already recorded, choose the marriage the child belongs to. A child with one known parent can be attached directly to that parent. If you later add the other parent from the child’s card, the child moves under the marriage connector.
-5. Drag the canvas or use its scrollbars to pan. The percentage button fits the chart to the window. Use **Focus branch** to limit the view to a person’s close family, direct ancestors and descendants, or **Trace relationship** to highlight the shortest recorded path between two people.
+3. Add a spouse to connect a married pair. Children of either person then descend from the marriage connector, including children entered earlier. A person with no recorded spouse can have children directly. New relationships allow one spouse per person.
+4. Enter a given name or a nickname. **Add another nickname** allows up to three. Enter a birth or death year as YYYY and optionally the month and day as MMDD. Enter CE years through 2027, or prefix a BCE year with a minus sign. Death fields are enabled for deceased people. Older free-text dates can be kept, cleared or replaced.
+5. Set **Sibling order** on each sibling, using 1 for the eldest. Within a group, numbered households appear first, reading left to right in one continuous sibling group. Spouses stay together.
+6. Select a card and click **Focus** to show that person, their direct ancestors and descendants, their own siblings, and the spouses of those relatives. Turn on **Highlight Direct Relations** to add gold borders and connectors to the direct line and siblings, mute spouse-only cards and mark the focus person with a double outline.
+7. Large sibling groups stay together with their spouses. Cousin groups use separate horizontal space, with a shallow vertical offset for neighbouring large groups. Use the zoom controls and drag to explore.
 
-Person cards show living, deceased or unknown status. Set **Gender** in the person editor to give a card a blue tint for Male or a mauve tint for Female. Unspecified cards stay neutral. You can enter up to three nicknames. The first appears on the card, all appear in the details panel, and you can search by any of them.
+**Living Only** grays out cards for people marked deceased or whose life status is unknown in every view. All cards and connections stay in place. Both switches start off, and the browser remembers your choices across reloads. Chart exports and prints use the active settings.
 
-Birth and death dates and source notes are optional. Dates can be approximate or written as you know them. Each person can be a child in one recorded parental family. A person can belong to multiple marriages.
+Select an ancestor and click **Male line** to follow recorded sons through successive generations. The ancestor and those sons have outlined cards. Their recorded spouses appear alongside them. Daughters appear as grey, name-only cards, where traversal stops. Children with unspecified gender stay outside the view until their gender is recorded. Image exports and printing use the same cards and connections.
 
-## Update an existing installation
+Choose **Trace Relationship** in the viewing ribbon and select two people. **Intermediate Nodes Only** shows the endpoints and everyone on the shortest recorded path between them. **Show Siblings and Spouses too** adds immediate siblings and spouses of the people between those endpoints. Image exports and printing include the ordered relationship readout beneath the diagram.
 
-Keep `data/family-tree.json` in place when applying updates to the source. Stop the running app with Ctrl+C, apply the update, start it again with `npm start`, and reload the browser tab. Trees and backups from the original version open automatically with gender unspecified and no nicknames. The app writes the updated file format the next time you save a change.
+## Open a file and keep your work
 
-## Keep a copy
+Choose **Open a tree** on the opening screen or in the Export menu. Open a JSON backup, the unchanged data/family-tree.json from an older installation, or a GEDCOM file. The app checks the file before offering to replace the current tab. Older JSON schemas upgrade in memory.
 
-The app saves changes in `data/family-tree.json` in the project folder. Git ignores this directory so your family records stay separate from the app source.
+GEDCOM import reads 5.5, 5.5.1 and 7.0 text files in UTF-8 or BOM-marked UTF-16. It supports individuals, the primary name, nicknames, notes, sex/gender, birth/death, parent families and sibling associations. Child order supplies ordinal ranks. The visualiser represents two-parent families as married pairs. Keep the original for additional events, media, source records and alternate names. Incompatible relationships are rejected before replacement.
 
-- **Files → Download backup** saves the full tree in JSON. **Restore a backup** can load it on another copy of the app.
-- **Files → Export genealogy** writes a GEDCOM 7 file for exchange with compatible genealogy software.
-- **Files → Export current chart** saves a scalable SVG of the full tree or the current focused branch.
-- **Files → Print or save as PDF** opens your browser’s print dialog. For large trees, select a branch for a more readable page.
+Export the full tree before closing or refreshing the tab. Browsers can show a generic leave-page warning after interaction when edits have not been exported. A browser crash can still lose a session.
+
+- **Export... → Download full backup** saves the full tree in JSON.
+- **Export... → Export current view** saves a restorable JSON file with the people and connections in the active diagram, including gray cards and people outside the current zoomed viewport. It includes profiles and notes for ordinary cards. Name-only daughter cards in Male Line retain their displayed name and female designation. If the diagram excludes the starting person, the focus person or first trace endpoint becomes the starting person in the file. **Open a tree** replaces the open tree with the contents of the chosen JSON file.
+- **Export... → Export full genealogy** writes the whole tree as a GEDCOM 7 file.
+- **Export... → Export current chart** exports the active diagram on white or charcoal. PNG offers 4×, 2× and 1× where each dimension fits within 32,767 pixels and the total fits within 64 megapixels. SVG and print use vector graphics and remain available for larger charts.
+- **Export... → Print / Save as PDF** fits the diagram to one landscape sheet and centers it within the print margins. The print dialog determines the paper size.
 
 ## Development
 
-Run `npm test` to check relationship rules, generation placement, exports and local persistence. The server binds to the loopback interface. To test with a separate data file, set `FAMILY_TREE_DATA` to an absolute path before starting.
+Run `npm test` to check relationship rules, generation placement, file interchange and the static server. The server binds to the loopback interface.

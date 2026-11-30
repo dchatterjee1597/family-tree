@@ -1,11 +1,14 @@
-import { indexTree, siblingsOf } from './model.mjs';
+import { ancestorsOf, indexTree, siblingsOf } from './model.mjs';
 
 export const CARD_WIDTH = 210;
 export const CARD_HEIGHT = 80;
-const PITCH = 254;
+const PARTNER_GAP = 48;
+const HOUSEHOLD_GAP = 68;
+const COUSIN_GAP = 132;
+const STAGGER = 36;
 const MARGIN = 78;
 const ROW_LABEL = 170;
-const CHANNEL = 15;
+export const CHANNEL = 28;
 
 function generationGraph(tree) {
   const owner = new Map(tree.people.map(({ id }) => [id, { parent: id, offset: 0, size: 1 }]));
@@ -120,7 +123,7 @@ function orderRows(rows, index) {
 }
 
 function allocate(lanes, left, right) {
-  let lane = lanes.findIndex(segments => segments.every(([a, b]) => right + 12 < a || left - 12 > b));
+  let lane = lanes.findIndex(segments => segments.every(([a, b]) => right + CHANNEL <= a || left - CHANNEL >= b));
   if (lane < 0) {
     lane = lanes.length;
     lanes.push([]);
@@ -129,37 +132,315 @@ function allocate(lanes, left, right) {
   return lane;
 }
 
-export function branchMembers(tree, id, limit = Infinity) {
+// On a card or a long marriage connector, prefer the midpoint, then the
+// nearest free attachment. In a saturated span use the widest available gap.
+function attachmentX(left, right, preferred, occupied) {
+  const nearby = occupied.filter(x => x > left - CHANNEL && x < right + CHANNEL).sort((a,b) => a-b);
+  if (!nearby.length) return preferred;
+  const candidates = [preferred, left, right];
+  for (const [i,x] of nearby.entries()) {
+    candidates.push(x - CHANNEL, x + CHANNEL);
+    if (i) candidates.push((nearby[i-1] + x) / 2);
+  }
+  let best = preferred, bestGap = -1;
+  for (const x of candidates) {
+    if (x < left || x > right) continue;
+    const gap = Math.min(CHANNEL, ...nearby.map(other => Math.abs(x-other)));
+    if (gap > bestGap || (gap === bestGap && Math.abs(x-preferred) < Math.abs(best-preferred))) {
+      best = x;
+      bestGap = gap;
+    }
+  }
+  return best;
+}
+
+// The projected tree is used only for display. When the shared parent isn't
+// visible, draw a sibling edge so that the trace still has a continuous path.
+export function relationshipTraceTree(tree, path, includeRelatives = false) {
   const index = indexTree(tree);
-  const show = new Set([id]);
-  function walk(next, depthLimit = limit) {
-    const depths = new Map([[id, 0]]);
-    const queue = [id];
-    for (const person of queue) {
-      const depth = depths.get(person);
-      if (depth >= depthLimit) continue;
-      for (const relative of next(person)) {
-        if (depths.has(relative)) continue;
-        depths.set(relative, depth + 1);
-        queue.push(relative);
-        show.add(relative);
+  const visible = new Set(path.map(step => step.id));
+  const siblingPairs = new Map();
+  function addSibling(a, b) {
+    siblingPairs.set([a,b].sort().join(':'), [a,b]);
+  }
+  for (let i = 1; i < path.length; i++) {
+    if (path[i].relation === 'sibling') addSibling(path[i-1].id, path[i].id);
+  }
+  if (includeRelatives) {
+    for (const {id} of path.slice(1,-1)) {
+      for (const sibling of siblingsOf(tree,id,index)) {
+        visible.add(sibling);
+        addSibling(id,sibling);
+      }
+      for (const family of index.unions.get(id)) for (const parent of family.parents) visible.add(parent);
+    }
+  }
+  for (const [a,b] of tree.siblingLinks) if (visible.has(a) && visible.has(b)) addSibling(a,b);
+  const families = tree.families.map(family => ({
+    ...family, parents: family.parents.filter(id => visible.has(id)), children: family.children.filter(id => visible.has(id)),
+  })).filter(family => family.parents.length === 2 || (family.parents.length && family.children.length));
+  const siblingLinks = [...siblingPairs.values()].filter(([a,b]) => {
+    const otherParents = index.origin.get(b)?.parents || [];
+    return !index.origin.get(a)?.parents.some(id => visible.has(id) && otherParents.includes(id));
+  });
+  return { ...tree, people: tree.people.filter(p => visible.has(p.id)), families, siblingLinks };
+}
+
+export function maleLineView(tree, ancestor) {
+  const index = indexTree(tree);
+  const line = new Set([ancestor]);
+  const daughters = new Set();
+  const families = new Set();
+  for (const parent of line) {
+    for (const family of index.unions.get(parent)) {
+      families.add(family);
+      for (const child of family.children) {
+        const gender = index.people.get(child).gender;
+        if (gender === 'male') line.add(child);
+        if (gender === 'female') daughters.add(child);
       }
     }
   }
-  walk(person => index.origin.get(person)?.parents || []);
-  walk(person => index.unions.get(person).flatMap(family => family.children));
-  for (const sibling of siblingsOf(tree, id, index)) show.add(sibling);
-  for (const person of [...show]) {
-    for (const family of index.unions.get(person)) {
-      for (const parent of family.parents) show.add(parent);
-    }
+  const visible = new Set([...line, ...daughters]);
+  const connections = [];
+  for (const family of families) {
+    const parents = family.parents.filter(id => !daughters.has(id));
+    for (const parent of parents) visible.add(parent);
+    const children = family.children.filter(id => line.has(id) || daughters.has(id));
+    if (parents.length === 2 || children.length) connections.push({ ...family, parents, children });
   }
-  return show;
+  return {
+    line, daughters,
+    tree: { ...tree, homeId: ancestor, people: tree.people.filter(p => visible.has(p.id)), families: connections, siblingLinks: [] },
+  };
 }
 
-export function layoutTree(tree, show = null) {
+export function focusLineage(tree, id) {
   const index = indexTree(tree);
+  const ancestors = ancestorsOf(tree, id, index);
+  const descendants = new Set([id]);
+  for (const person of descendants) {
+    for (const family of index.unions.get(person)) for (const child of family.children) descendants.add(child);
+  }
+  const line = new Set([...ancestors, ...descendants]);
+  const siblings = new Set(siblingsOf(tree,id,index));
+  const sharedParents = new Set(index.origin.get(id)?.parents);
+  const highlighted = new Set([...line, ...siblings]);
+  const visible = new Set(highlighted);
+  const families = [];
+  function highlightParentChild(parent, child) {
+    return (ancestors.has(parent) && ancestors.has(child)) || (descendants.has(parent) && descendants.has(child)) ||
+      (sharedParents.has(parent) && siblings.has(child));
+  }
+  for (const family of tree.families) {
+    if (!family.parents.some(parent => highlighted.has(parent))) continue;
+    for (const parent of family.parents) visible.add(parent);
+    const children = family.children.filter(child => family.parents.some(parent => highlightParentChild(parent, child)));
+    if (family.parents.length === 2 || children.length) families.push({ ...family, children });
+  }
+  const siblingLinks = tree.siblingLinks.filter(pair => {
+    if (!pair.includes(id)) return false;
+    const other = pair.find(person => person !== id);
+    return !index.origin.get(other)?.parents.some(parent => sharedParents.has(parent));
+  });
+  return { root: id, line, siblings, highlighted, visible, highlightParentChild, tree: {
+    ...tree, people: tree.people.filter(p => visible.has(p.id)), families, siblingLinks,
+  } };
+}
+
+// Keep partners together, then collect sibling households in their sibling order.
+function householdClusters(tree, row, index) {
+  const units = rowGroups(row.ids, index);
+  const owners = new Map(units.flatMap(unit => unit.map(id => [id, unit])));
+  const neighbours = new Map(units.map(unit => [unit, new Set()]));
+  const preceding = new Map(units.map(unit => [unit, new Set()]));
+  function joinSiblings(ids) {
+    const visible = ids.filter(id => owners.has(id));
+    if (visible.length < 2) return;
+    const first = owners.get(visible[0]);
+    for (const id of visible) {
+      const unit = owners.get(id);
+      neighbours.get(first).add(unit);
+      neighbours.get(unit).add(first);
+    }
+    visible.sort((a,b) => (index.people.get(a).seniority ?? Infinity) - (index.people.get(b).seniority ?? Infinity));
+    let previous = [], equal = [], previousRank = null;
+    for (const id of visible) {
+      const rank = index.people.get(id).seniority ?? Infinity;
+      if (rank !== previousRank) {
+        previous = equal;
+        equal = [];
+        previousRank = rank;
+      }
+      const unit = owners.get(id);
+      for (const before of previous) if (before !== unit) preceding.get(unit).add(before);
+      equal.push(unit);
+    }
+  }
+  for (const f of tree.families) joinSiblings(f.children);
+  const explicit = new Map();
+  for (const [a,b] of tree.siblingLinks) {
+    if (!explicit.has(a)) explicit.set(a,[]);
+    if (!explicit.has(b)) explicit.set(b,[]);
+    explicit.get(a).push(b);
+    explicit.get(b).push(a);
+  }
+  for (const id of explicit.keys()) {
+    const chain = new Set([id]);
+    for (const member of chain) {
+      for (const sibling of explicit.get(member) || []) chain.add(sibling);
+      explicit.delete(member);
+    }
+    joinSiblings([...chain]);
+  }
+  const seen = new Set(), clusters = [];
+  for (const unit of units) {
+    if (seen.has(unit)) continue;
+    const cluster = new Set([unit]);
+    for (const member of cluster) {
+      seen.add(member);
+      for (const next of neighbours.get(member)) cluster.add(next);
+    }
+    const ordered = [];
+    const remaining = new Set(cluster);
+    for (const member of cluster) {
+      // Preserve the crossing-reducing layout order when ranks tie. Conflicting
+      // preferences across married households fall back to that order as well.
+      const next = [...remaining].find(unit => [...preceding.get(unit)].every(before => !remaining.has(before)))
+        || remaining.values().next().value;
+      ordered.push(next);
+      remaining.delete(next);
+    }
+    clusters.push(ordered);
+  }
+  return clusters;
+}
+
+// Project desired block positions onto the nearest positions that preserve the
+// order and minimum gaps. Pool adjacent blocks whose desired positions overlap.
+function alignBlocks(blocks) {
+  let base = 0;
+  const pools = [];
+  for (const [i,block] of blocks.entries()) {
+    base += block.gap;
+    block.base = base;
+    base += block.width;
+    if (block.target === null) continue;
+    const pool = { first: i, last: i, total: block.target - block.base, count: 1 };
+    while (pools.length && pools.at(-1).total / pools.at(-1).count > pool.total / pool.count) {
+      const prev = pools.pop();
+      pool.first = prev.first;
+      pool.total += prev.total;
+      pool.count += prev.count;
+    }
+    pools.push(pool);
+  }
+  // A household with no visible children has no preferred position. Pack it
+  // against the nearest anchored household, sharing any necessary space
+  // evenly when there are expanded branches on both sides.
+  let start = 0;
+  let previousShift = pools.length ? pools[0].total / pools[0].count : 0;
+  for (const pool of pools) {
+    const shift = pool.total / pool.count;
+    for (let i = start; i < pool.first; i++) {
+      const fraction = (i - start + 1) / (pool.first - start + 1);
+      blocks[i].x = blocks[i].base + previousShift + fraction * (shift - previousShift);
+    }
+    for (let i = pool.first; i <= pool.last; i++) blocks[i].x = blocks[i].base + shift;
+    start = pool.last + 1;
+    previousShift = shift;
+  }
+  for (let i = start; i < blocks.length; i++) blocks[i].x = blocks[i].base + previousShift;
+}
+
+function placeHouseholds(rows, tree, index, highlighted) {
+  const nodes = new Map();
+  for (const row of rows) {
+    const clusters = householdClusters(tree, row, index).map(units => {
+      const parents = units.flat().flatMap(id => index.origin.get(id)?.parents || []).map(id => nodes.get(id)).filter(Boolean);
+      const rank = parents.length ? parents.reduce((sum,p) => sum + p.column, 0) / parents.length : Infinity;
+      return { units, rank, households: [] };
+    }).sort((a,b) => a.rank - b.rank);
+    row.clusters = clusters;
+    row.ids = [];
+    let cursor = 0, largeGroups = 0;
+    for (const cluster of clusters) {
+      const offset = cluster.units.length >= 4 ? (largeGroups++ % 2) * STAGGER : 0;
+      for (const unit of cluster.units) {
+        // In Focus, orient partners within their household before routing any connectors.
+        if (highlighted && unit.length > 1) {
+          unit.sort((a,b) => Number(highlighted.has(b)) - Number(highlighted.has(a)));
+        }
+        const gap = !row.ids.length ? 0 : cluster.households.length ? HOUSEHOLD_GAP : COUSIN_GAP;
+        cursor += gap;
+        const members = unit.map((id,i) => {
+          const node = { id, row, column: row.ids.length, offset, x: cursor + i * (CARD_WIDTH + PARTNER_GAP) };
+          row.ids.push(id);
+          nodes.set(id,node);
+          return node;
+        });
+        const width = members.at(-1).x + CARD_WIDTH - cursor;
+        cluster.households.push({ members, width, x: cursor, gap });
+        cursor += width;
+      }
+    }
+  }
+
+  // Work upwards first so a prolific branch gets enough space for its children.
+  for (const row of [...rows].reverse()) {
+    const units = row.clusters.flatMap(cluster => cluster.households);
+    for (const unit of units) {
+      const families = new Set(unit.members.flatMap(node => index.unions.get(node.id)));
+      const targets = [];
+      for (const family of families) {
+        const kids = family.children.map(id => nodes.get(id)).filter(n => n?.row.level === row.level - 1);
+        if (!kids.length) continue;
+        const parents = unit.members.filter(n => family.parents.includes(n.id));
+        const junction = (parents[0].x + parents.at(-1).x + CARD_WIDTH) / 2;
+        const xs = kids.map(n => n.x + CARD_WIDTH / 2);
+        targets.push((Math.min(...xs) + Math.max(...xs)) / 2 - (junction - unit.x));
+      }
+      unit.target = targets.length ? targets.reduce((a,b) => a+b,0) / targets.length : null;
+    }
+    alignBlocks(units);
+    for (const unit of units) unit.members.forEach((node,i) => { node.x = unit.x + i * (CARD_WIDTH + PARTNER_GAP); });
+  }
+
+  // Translate each sibling group intact towards its visible parents. Cousins
+  // keep independent space and married siblings retain their adjacent spouses.
+  for (const row of rows) {
+    for (const cluster of row.clusters) {
+      const members = cluster.households.flatMap(unit => unit.members);
+      cluster.start = members[0].x;
+      cluster.width = members.at(-1).x + CARD_WIDTH - cluster.start;
+      cluster.gap = cluster.households[0].gap;
+      const byFamily = new Map();
+      for (const member of members) {
+        const origin = index.origin.get(member.id);
+        if (!origin) continue;
+        if (!byFamily.has(origin)) byFamily.set(origin, []);
+        byFamily.get(origin).push(member.x);
+      }
+      const targets = [];
+      for (const [family,xs] of byFamily) {
+        const parents = family.parents.map(id => nodes.get(id)).filter(n => n?.row.level === row.level + 1);
+        if (!parents.length) continue;
+        const midpoint = parents.reduce((sum,n) => sum+n.x,0) / parents.length;
+        targets.push(cluster.start + midpoint - (Math.min(...xs) + Math.max(...xs)) / 2);
+      }
+      cluster.target = targets.length ? targets.reduce((a,b) => a+b,0) / targets.length : cluster.start;
+    }
+    alignBlocks(row.clusters);
+    for (const cluster of row.clusters) {
+      for (const unit of cluster.households) for (const node of unit.members) node.x += cluster.x - cluster.start;
+    }
+  }
+  return nodes;
+}
+
+export function layoutTree(tree, show = null, connections = tree, highlighted = null) {
   const { levels, conflicts } = generationGraph(tree);
+  const index = indexTree(connections);
   const byLevel = new Map();
   for (const person of tree.people) {
     if (show && !show.has(person.id)) continue;
@@ -168,19 +449,16 @@ export function layoutTree(tree, show = null) {
       marriageLanes: [], descendantLanes: [], routes: [] });
     byLevel.get(level).ids.push(person.id);
   }
-  const rows = [...byLevel.values()].sort((a, b) => b.level - a.level);
+  const rows = [...byLevel.values()].sort((a,b) => b.level - a.level);
   orderRows(rows, index);
-  const columns = Math.max(1, ...rows.map(row => row.ids.length));
-  const width = Math.max(800, ROW_LABEL + 2 * MARGIN + CARD_WIDTH + (columns - 1) * PITCH);
-  const nodes = new Map();
-  for (const row of rows) {
-    const span = CARD_WIDTH + (row.ids.length - 1) * PITCH;
-    const first = ROW_LABEL + (width - ROW_LABEL - span) / 2;
-    row.ids.forEach((id, column) => nodes.set(id, { id, row, column, x: first + column * PITCH }));
-  }
+  const nodes = placeHouseholds(rows, connections, index, highlighted);
+  const placed = [...nodes.values()];
+  const minX = placed.length ? Math.min(...placed.map(n => n.x)) : 0;
+  for (const node of placed) node.x += ROW_LABEL + MARGIN - minX;
+  let width = Math.max(800, ...placed.map(n => n.x + CARD_WIDTH + MARGIN));
 
   const exceptional = [];
-  for (const family of tree.families) {
+  for (const family of connections.families) {
     const parents = family.parents.map(id => nodes.get(id)).filter(Boolean);
     if (!parents.length) continue;
     const [left, right] = parents.sort((a, b) => a.x - b.x);
@@ -206,14 +484,29 @@ export function layoutTree(tree, show = null) {
       }
       route.groups.push(child);
     }
-    if (route.groups.length) {
-      const xs = [x, ...route.groups.map(child => child.x + CARD_WIDTH / 2)];
+    if (route.groups.length) row.descendants.push(route);
+  }
+
+  for (const row of rows) {
+    const stems = row.descendants.filter(route => route.lane === null).map(route => route.x);
+    for (const route of row.descendants.filter(route => route.lane !== null)) {
+      route.x = attachmentX(route.left.x + CARD_WIDTH/2 + CHANNEL,
+        route.right.x + CARD_WIDTH/2 - CHANNEL, route.x, stems);
+      stems.push(route.x);
+    }
+    for (const route of row.descendants) {
+      // Reserve the centre of each card where possible. Offset a drop if an
+      // unrelated connector runs down the same column in this generation gap.
+      for (const child of route.groups) {
+        const centre = child.x + CARD_WIDTH / 2;
+        child.entryX = attachmentX(child.x + 18, child.x + CARD_WIDTH - 18, centre, stems.filter(x => x !== route.x));
+      }
+      const xs = [route.x, ...route.groups.map(child => child.entryX)];
       route.childLane = allocate(row.descendantLanes, Math.min(...xs), Math.max(...xs));
-      row.descendants.push(route);
     }
   }
 
-  for (const [a, b] of tree.siblingLinks) {
+  for (const [a, b] of connections.siblingLinks) {
     const left = nodes.get(a);
     const right = nodes.get(b);
     if (!left || !right) continue;
@@ -226,10 +519,21 @@ export function layoutTree(tree, show = null) {
     left.row.siblings.push({ left, right, lane });
   }
 
+  // Inconsistent generations in imported trees use separate outside tracks.
+  const outsideLanes = [];
+  const outsideStart = width - MARGIN / 2;
+  for (const edge of exceptional) {
+    const a = edge.from.row.level * CHANNEL, b = edge.to.row.level * CHANNEL;
+    edge.outside = outsideStart + CHANNEL * allocate(outsideLanes, Math.min(a,b), Math.max(a,b));
+    edge.fromLane = allocate(edge.from.row.marriageLanes, edge.from.x + CARD_WIDTH/2, edge.outside);
+    edge.toLane = allocate(edge.to.row.marriageLanes, edge.to.x + CARD_WIDTH/2, edge.outside);
+  }
+  width += CHANNEL * outsideLanes.length;
   let y = 67;
   for (const row of rows) {
     row.y = y;
-    const bottom = y + CARD_HEIGHT;
+    for (const id of row.ids) nodes.get(id).y = y + nodes.get(id).offset;
+    const bottom = Math.max(...row.ids.map(id => nodes.get(id).y)) + CARD_HEIGHT;
     row.marriageY = bottom + 18;
     row.childY = bottom + 43 + row.marriageLanes.length * CHANNEL;
     y = row.childY + Math.max(1, row.descendantLanes.length) * CHANNEL + 38;
