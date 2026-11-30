@@ -10,14 +10,19 @@
   <script type="module" src="/desktop.mjs"></script>
 </head>
 <body class="desktop-pending">
-  <section id="desktop-error" role="alert" hidden><h2>Desktop browser required</h2><p>Open this app in a desktop window at least 1024 pixels wide and 600 pixels high.</p></section>
+  <section id="desktop-error" role="alert" hidden><h2>Desktop browser required</h2><p>Open this app in a desktop window at least 1024 pixels wide and 600 pixels high.</p><button type="button" class="button secondary" data-guide>How to use this tool</button></section>
   <header class="topbar">
     <div class="brand">
       <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="10" fill="#d9ebdf"/><path d="M18 24v-8m0 4h-7v-5m7 5h7v-5" fill="none" stroke="#295b4a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="11" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="13" r="2.5" fill="#295b4a"/><circle cx="25" cy="12" r="2.5" fill="#295b4a"/><circle cx="18" cy="26" r="2.5" fill="#295b4a"/></svg>
       <h1>Family Tree Visualiser <small>v1.2</small></h1>
     </div>
     <div class="topbar-right">
-      <span id="storage-state" role="status" class="storage-state"><i></i><span>Tab only · Export before closing</span></span>
+      <div class="device-controls">
+        <label><input type="checkbox" role="switch" id="remember" checked disabled> Remember family tree data on this device</label>
+        <span id="storage-state" role="status" class="storage-state"><i></i><span>Checking this device…</span></span>
+        <button id="recovery-backup" type="button" hidden>Download full backup</button>
+      </div>
+      <button type="button" class="button top-button" data-guide>How to use this tool</button>
       <details id="file-menu" class="menu">
         <summary class="button top-button">Export...</summary>
         <div class="menu-panel">
@@ -79,9 +84,10 @@
               <circle cx="64.5" cy="46.5" r="10" fill="#e2efe8"/><circle cx="235.5" cy="46.5" r="10" fill="#e2efe8"/>
               <circle cx="102.5" cy="135.5" r="9" fill="#8fb6a4"/><circle cx="197.5" cy="135.5" r="9" fill="#e2efe8"/>
             </svg>
-            <h2>Every tree starts with one person</h2>
+            <h2 id="welcome-title">Every tree starts with one person</h2>
             <p>Add yourself first. Then add parents, siblings, spouses and children from any person’s card.</p>
             <div class="empty-actions">
+              <button class="button primary" type="button" id="continue-tree" hidden>Continue building your family tree</button>
               <button class="button primary" type="button" id="create-home">Add myself</button>
               <button class="button secondary" type="button" id="open-file">Open a tree</button>
               <button class="button secondary" type="button" id="show-example">Explore an example</button>
@@ -112,6 +118,7 @@
   </main>
 
   <input type="file" id="backup-file" accept=".json,.ged,.gedcom,application/json" hidden>
+  <script type="module" src="/guide.mjs"></script>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="dialog-form">
       <div class="dialog-heading">

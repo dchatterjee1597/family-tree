@@ -1,6 +1,19 @@
 # Family Tree Visualiser v1.2
 
-A desktop browser app for building or opening a family tree in a single tab. It runs on your computer with Node.js 22 or newer and has no dependencies to install.
+Build a family tree, explore connections across generations, and export an editable backup or a printable chart. The visualiser runs in a desktop browser and keeps family records on the visitor’s device.
+
+![The fictional Morgan family across four generations in the Family Tree Visualiser](docs/example-tree.png)
+
+## Use the website
+
+Open the website address supplied by the owner, enter a username, and select **Request access**. Return in the same browser to check approval. Once approved, you can use the editor on future visits. A new browser or device needs its own request. **How to use this tool** opens the guide on both the public landing page and the editor ribbon.
+
+1. Choose **Add myself** or **Open a tree**. To try the controls first, choose **Explore an example**.
+2. Select a person and add a relative. Use **Focus**, **Male line** or **Trace Relationship** to explore a particular connection.
+3. **Remember family tree data on this device** starts on. Check for **Your family tree is saved on this device** after each edit. On your next visit choose **Continue building your family tree**.
+4. Under **Export…**, download a full JSON backup for safekeeping, choose GEDCOM for genealogy software, or export PNG, SVG or PDF for sharing.
+
+The editor needs a desktop window of at least **1024 × 600**. The access page and guide also work on phones.
 
 ## Run on Windows
 
@@ -12,7 +25,7 @@ npm start
 
 Open [http://127.0.0.1:4173](http://127.0.0.1:4173) and keep the terminal running while you use the app. Press Ctrl+C in the terminal to stop it. If the port is busy, set `$env:FAMILY_TREE_PORT = '4174'` before starting and open the address printed in the terminal.
 
-Use a desktop browser with a viewport of at least 1024 × 600 CSS pixels. A smaller window pauses the workspace until enlarged. Each tab starts empty. The server only serves application files. Tree contents stay in browser memory. Only the two display preferences are remembered.
+The local editor needs Node.js 22 or newer and runs without installing packages or requesting access. Use the same browser and local address for each visit. The local server serves only application files.
 
 ## Build your tree
 
@@ -36,7 +49,9 @@ Choose **Open a tree** on the opening screen or in the Export menu. Open a JSON 
 
 GEDCOM import reads 5.5, 5.5.1 and 7.0 text files in UTF-8 or BOM-marked UTF-16. It supports individuals, the primary name, nicknames, notes, sex/gender, birth/death, parent families and sibling associations. Child order supplies ordinal ranks. The visualiser represents two-parent families as married pairs. Keep the original for additional events, media, source records and alternate names. Incompatible relationships are rejected before replacement.
 
-Export the full tree before closing or refreshing the tab. Browsers can show a generic leave-page warning after interaction when edits have not been exported. A browser crash can still lose a session.
+The app remembers one active tree in IndexedDB, the browser’s database for this website. Clearing site data, changing browser profiles or closing a private browsing session can make that copy unavailable. Anyone using the same browser profile can resume its tree. Keep full JSON backups, especially before changing devices or replacing a tree.
+
+Turn **Remember family tree data on this device** off to remove the device copy after confirmation. You can download a backup first, and the tree stays open for editing in the current tab. With saving off or unavailable, export before leaving. If two tabs edit the same save, the stale tab offers a backup and asks you to reload.
 
 - **Export... → Download full backup** saves the full tree in JSON.
 - **Export... → Export current view** saves a restorable JSON file with the people and connections in the active diagram, including gray cards and people outside the current zoomed viewport. It includes profiles and notes for ordinary cards. Name-only daughter cards in Male Line retain their displayed name and female designation. If the diagram excludes the starting person, the focus person or first trace endpoint becomes the starting person in the file. **Open a tree** replaces the open tree with the contents of the chosen JSON file.
@@ -46,4 +61,4 @@ Export the full tree before closing or refreshing the tab. Browsers can show a g
 
 ## Development
 
-Run `npm test` to check relationship rules, generation placement, file interchange and the static server. The server binds to the loopback interface.
+Run `npm test` to check relationship rules, generation placement, file interchange and the loopback-only static server. The hosted site also has a browser suite covering access and saving. See the [hosting and administration guide](docs/hosting.md) for setup, release and visitor approval.

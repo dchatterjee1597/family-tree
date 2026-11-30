@@ -8,7 +8,7 @@ const port = Number(process.env.FAMILY_TREE_PORT || 4173);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/style.css', ['style.css', 'text/css']],
-  ...['desktop', 'gedcom', 'app', 'model', 'layout', 'chart', 'exports', 'demo'].map(name => [
+  ...['desktop', 'gedcom', 'app', 'model', 'layout', 'chart', 'exports', 'demo', 'guide', 'device-store'].map(name => [
     '/' + name + '.mjs', [name + '.mjs', 'text/javascript'],
   ]),
 ]);

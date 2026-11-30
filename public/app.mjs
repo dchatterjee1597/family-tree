@@ -1,13 +1,14 @@
 import {
   addRelative, blankTree, deletePerson, genderLabels, indexTree, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
   newPerson, profileDate, recordedDate, directRelativeIds, relationshipPath,
-  siblingsOf, snapChildToMarriage, unlinkFamilyChild, unlinkMarriage, validateTree,
+  siblingsOf, snapChildToMarriage, unlinkFamilyChild, unlinkMarriage, validateTree, readTree,
 } from './model.mjs';
 import { focusLineage, CARD_HEIGHT, CARD_WIDTH, layoutTree, maleLineView, relationshipTraceTree } from './layout.mjs';
 import { buildChart, exportLayout, fullName, generationName, traceReadout, withTraceCaption } from './chart.mjs';
 import { download, exportGedcom, exportChartImage, pngFits, viewBackup } from './exports.mjs';
 import { readFamilyFile } from './gedcom.mjs';
 import { exampleTree } from './demo.mjs';
+import { openDeviceStore } from './device-store.mjs';
 
 const el = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char =>
@@ -21,6 +22,12 @@ const dialog = el('dialog');
 const form = el('dialog-form');
 
 let tree = blankTree();
+const remember = el('remember');
+let device = { remember: true, revision: 0, tree: null };
+let store;
+let writes = Promise.resolve();
+let editNumber = 0;
+let saveError = '';
 let dirty = false;
 let example = false;
 let selected = null;
@@ -118,12 +125,45 @@ function markDirty(value) {
   dirty = value;
   if (value) window.addEventListener('beforeunload', warnBeforeClose);
   else window.removeEventListener('beforeunload', warnBeforeClose);
-  storage(value ? 'Unexported edits · Export before closing' : 'Tab only · Export before closing', value);
+}
+
+function refreshDeviceControls() {
+  remember.checked = device.remember;
+  remember.disabled = example || !store;
+  el('continue-tree').hidden = !device.tree;
+  el('welcome-title').textContent = device.tree ? 'Welcome back' : 'Every tree starts with one person';
+  el('empty').querySelector('p').textContent = device.tree ? 'Your saved tree is ready to open in this browser.' : 'Add yourself first. Then add parents, siblings, spouses and children from any person’s card.';
+  el('create-home').textContent = device.tree ? 'Start a new tree' : 'Add myself';
+  el('recovery-backup').hidden = !saveError || example || !tree.people.length;
+  if (example) storage('Fictional example · edits are temporary');
+  else if (saveError) storage(saveError, true);
+  else if (!device.remember) storage('Device saving is off · download a backup before leaving', true);
+  else if (device.tree) storage('Your family tree is saved on this device');
+  else storage('Your tree will be saved on this device');
+}
+
+function queueSave() {
+  if (example || !device.remember || !store) return;
+  const number = ++editNumber;
+  const snapshot = tree.people.length ? tree : null;
+  storage('Saving your family tree…');
+  writes = writes.then(async () => {
+    try {
+      device = await store.write(device.revision, { remember: true, tree: snapshot });
+      saveError = '';
+      if (number === editNumber && !example) markDirty(false);
+    } catch (error) {
+      saveError = error.message.includes('Another tab') ? error.message : 'Device save failed. Download a full backup before leaving.';
+    }
+    if (number === editNumber) refreshDeviceControls();
+  });
 }
 
 function commit(next) {
   tree = validateTree(next);
-  markDirty(tree.people.length > 0);
+  markDirty(true);
+  queueSave();
+  if (!store) refreshDeviceControls();
 }
 
 function applyZoom(next, preserve = true) {
@@ -562,6 +602,7 @@ function stopExample() {
   branch = null;
   zoom = 1;
   markDirty(false);
+  refreshDeviceControls();
   announce('');
   render(tree.homeId ? 'home' : '');
 }
@@ -571,11 +612,50 @@ el('show-example').addEventListener('click', () => {
   example = true;
   tree = exampleTree();
   selected = tree.homeId;
-  storage('Fictional example');
+  refreshDeviceControls();
   announce('');
   render('fit');
 });
-el('create-home').addEventListener('click', () => openPerson());
+el('continue-tree').onclick = () => {
+  try {
+    tree = readTree(structuredClone(device.tree));
+    selected = tree.homeId;
+    render('home');
+  } catch { announce('Could not open the device save. You can download it before replacing it.', true); }
+};
+el('create-home').addEventListener('click', () => {
+  if (!device.tree || confirm('Starting a new tree will replace the saved tree once you add yourself. Continue?')) openPerson();
+});
+remember.onchange = async () => {
+  const enable = remember.checked;
+  remember.checked = device.remember;
+  await writes;
+  async function changePreference() {
+    const workspace = document.querySelector('.workspace');
+    const kept = enable && tree.people.length ? tree : null;
+    const resume = !enable && !tree.people.length && device.tree ? readTree(structuredClone(device.tree)) : null;
+    workspace.inert = true;
+    const ribbon = document.querySelector('.topbar');
+    ribbon.inert = true;
+    try {
+      device = await store.write(device.revision, { remember: enable, tree: kept });
+      if (resume) { tree = resume; selected = tree.homeId; render('home'); }
+      saveError = '';
+      markDirty(!enable && tree.people.length > 0);
+      refreshDeviceControls();
+    } finally {
+      workspace.inert = false;
+      ribbon.inert = false;
+    }
+  }
+  if (!enable && device.tree) {
+    openDialog('Remove the saved tree from this device?', 'Remove device save',
+      '<p>You can keep editing in this tab. Download a full backup first if you want to open the tree again later.</p><button type="button" class="button secondary" id="backup-device">Download full backup</button>', changePreference);
+    el('backup-device').onclick = () => download('family-tree.json', 'application/json', JSON.stringify(tree.people.length ? tree : device.tree, null, 2));
+  } else {
+    try { await changePreference(); } catch (error) { announce(error.message, true); }
+  }
+};
 el('centre-home').addEventListener('click', () => jump(path[0]?.id || maleRoot || branch || tree.homeId));
 el('whole-tree').onclick = () => { maleRoot = branch = null; path = []; announce(''); render('fit'); };
 el('male-line').onclick = () => {
@@ -716,10 +796,12 @@ function fileAction(id, callback) {
     callback();
   });
 }
-fileAction('download-backup', () => {
+function downloadFullBackup() {
   download('family-tree.json', 'application/json', JSON.stringify(tree, null, 2) + '\n');
   markDirty(false);
-});
+}
+fileAction('download-backup', downloadFullBackup);
+el('recovery-backup').onclick = downloadFullBackup;
 fileAction('export-view-json', () => {
   try {
     const backup = viewBackup(currentChartTree(), path[0]?.id || branch, maleView?.daughters);
@@ -767,10 +849,10 @@ backup.addEventListener('change', async () => {
     const description = 'Open ' + plural(next.people.length, 'person', 'people') + ' from ' + file.name + '?';
     openDialog('Open tree', 'Open tree', '<p>' + escape(description) + '</p>' +
       (gedcom ? '<p>Imports genealogy profiles and family links. Two-parent families appear as married pairs. Additional GEDCOM events, media, alternate names and source records are outside this model. Keep your original file.</p>' : '') +
-      (tree.people.length ? '<p>This replaces the tree in this tab. Export any edits you want to keep first.</p>' : ''), () => {
-      tree = next;
+      (tree.people.length || device.tree ? '<p>This replaces the current tree and, when device saving is on, its saved copy. Download any tree you want to keep first.</p>' : ''), () => {
       example = false;
-      markDirty(false);
+      refreshDeviceControls();
+      commit(next);
       clearViews();
       selected = tree.homeId;
       branch = null;
@@ -783,4 +865,12 @@ backup.addEventListener('change', async () => {
   }
 });
 
+try {
+  store = await openDeviceStore();
+  device = await store.read();
+} catch {
+  store = null;
+  saveError = 'Device storage unavailable. Download a full backup before leaving.';
+}
+refreshDeviceControls();
 render();
