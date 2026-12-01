@@ -11,8 +11,11 @@ guide.innerHTML = `
     <h3>Start a tree</h3><ul>
       <li>Choose <b>Add myself</b> to enter the starting person, or <b>Open a tree</b> for a JSON backup or GEDCOM file. <b>Explore an example</b> opens a fictional tree you can edit temporarily.</li>
       <li>Select a person’s card to edit their details or add a parent, sibling, spouse or child. Choose <b>Link a person already in the tree</b> when their card already exists.</li>
+      <li>Enter a four-digit year from 1000 through 2027. Add a two-digit month to unlock the day field. A portrait is resized to 64 × 64 pixels and included in your full JSON backup.</li>
     </ul>
     <h3>Explore relationships</h3><ul>
+      <li>A person can have up to six distinct spouses. Each marriage has its own connector and status, including repeat marriages between the same people. Select a connector to edit its dates, duration, or marriage numbers, or to add a child there.</li>
+      <li>Children normally attach to the only marriage, including when it is added later. Choose a single parent to keep a separate branch. With several marriages, select the child’s marriage. Use <b>Edit parent link</b> to change an existing placement.</li>
       <li>Drag to pan, zoom to see details, or search by name. <b>Full tree</b> restores the whole chart.</li>
       <li>Select a person for <b>Focus</b> or <b>Male line</b>. <b>Trace Relationship</b> shows the link between two people. <b>Living Only</b> dims deceased and unknown-status cards.</li>
     </ul>

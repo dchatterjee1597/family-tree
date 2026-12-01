@@ -304,7 +304,10 @@ dialog form { padding: 16px 18px; }
 .zoom button + button { border-color: var(--line); }
 .nickname-fields { grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); }
 .field input[type=checkbox] { width: auto; }
-.date-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+.date-pair { display: grid; grid-template-columns: minmax(4em,1.4fr) repeat(2,minmax(2.8em,1fr)); gap: 4px; }
+.date-pair input { min-width: 0; padding-inline: 4px; text-align: center; }
+.date-fields input:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 540px) { .form-row:has(.date-pair) { display: block; } }
 .form-row:has(.date-pair) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 #more-nickname { justify-self: start; }
 .view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }

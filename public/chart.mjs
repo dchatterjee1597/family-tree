@@ -1,5 +1,5 @@
 import { CARD_WIDTH, CARD_HEIGHT, CHANNEL } from './layout.mjs';
-import { genderLabels } from './model.mjs';
+import { genderLabels, indexTree, marriageNumbers, marriageStatus } from './model.mjs';
 
 const chartStyle = `
   text { font-family: "Segoe UI", Arial, sans-serif; }
@@ -8,6 +8,9 @@ const chartStyle = `
   .legend-text { fill: #435d52; font-size: 12px; }
   .gene-line { stroke: #dce6e1; stroke-dasharray: 3 6; }
   .marriage-edge { stroke: #926042; }
+  .marriage-edge.ended { stroke-dasharray: 7 4; }
+  .marriage-edge.unknown { stroke-dasharray: 2 3; }
+  .marriage-control { cursor: pointer; }
   .parent-edge { stroke: #577f76; }
   .sibling-edge { stroke: #68778f; stroke-dasharray: 4 5; }
   .edge { fill: none; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
@@ -178,7 +181,8 @@ function personCard(person, node, home, selected, pathIds, maleView, endpoint) {
     '</title>' + (endpoint ? '<rect class="trace-endpoint" x="-6" y="-6" width="222" height="92" rx="15"/>' : '') +
     '<rect class="card-shadow" x="0" y="3" width="210" height="80" rx="10"/>' +
     '<rect class="card" width="210" height="80" rx="10"/><circle class="monogram-bg" cx="31" cy="38" r="19"/>' +
-    '<text class="monogram" x="31" y="38">' + escape(initials) + '</text>' +
+    (person.photo ? '<image x="10" y="17" width="42" height="42" href="' + escape(person.photo) + '"/>' :
+      '<text class="monogram" x="31" y="38">' + escape(initials) + '</text>') +
     (gender ? '<text class="gender-marker" x="31" y="71">' + gender[0] + '</text>' : '') +
     '<svg x="60" y="' + nameY + '" width="143" height="20" overflow="hidden"><text class="person-name" x="0" y="14">' + escape(short(name, 20)) + '</text></svg>' +
     (nickname ? '<svg x="60" y="27" width="143" height="15" overflow="hidden"><text class="person-nickname" x="0" y="11">' + escape(short(nickname, 24)) + '</text></svg>' : '') +
@@ -259,6 +263,24 @@ export function buildChart(tree, layout, options = {}) {
   const scale = options.scale || 1;
   const levels = [];
   const relationships = [];
+  const index = indexTree(tree);
+  const numbers = new Map();
+  function marriageControl(family,x,y,points) {
+    const status = marriageStatus(family);
+    const label = status[0].toUpperCase() + status.slice(1);
+    const interactive = !standalone && !options.maleView && !path.length;
+    const spouses = family.parents.map(id => {
+      if (!numbers.has(id)) numbers.set(id,marriageNumbers(index.unions.get(id),id));
+      return fullName(index.people.get(id)) + ' #' + numbers.get(id).get(family.id);
+    });
+    const summary = escape('Marriage · ' + label + ' · ' + spouses.join(' & ') +
+      (family.start || family.end ? ' · ' + [family.start || '?',family.end || '…'].join('–') : ''));
+    const attrs = interactive ? ' class="marriage-control" role="button" tabindex="0" data-marriage="' + family.id + '" aria-label="' + summary + '"' : '';
+    return '<g' + attrs + '><title>' + summary + '</title>' + line('marriage-edge '+status,points) +
+      familyMark(x,y).replace('<title>Marriage</title>','') +
+      '<rect x="' + (x-13) + '" y="' + (y-11) + '" width="26" height="22" fill="transparent"/>' +
+      '<text class="gene-count" text-anchor="middle" x="' + x + '" y="' + (y-8) + '">' + label + '</text></g>';
+  }
   for (const row of rows) {
     levels.push('<line class="gene-line" x1="174" x2="' + (width - 38) + '" y1="' + (row.y - 19) +
       '" y2="' + (row.y - 19) + '"/><text class="gene-label" x="37" y="' + (row.y + 30) + '">' +
@@ -280,7 +302,7 @@ export function buildChart(tree, layout, options = {}) {
     }
     for (const route of row.marriages) {
       const points = marriageArm(route,route.left) + ' ' + marriageArm(route,route.right);
-      relationships.push('<g>' + line('marriage-edge',points) + familyMark(route.x,junctionY(route)) + '</g>');
+      relationships.push(marriageControl(route.family,route.x,junctionY(route),points));
       if (pathIds) directLinks.set('spouse:' + pairKey(route.left.id,route.right.id),points);
     }
     for (const route of row.siblings) {
@@ -290,13 +312,16 @@ export function buildChart(tree, layout, options = {}) {
       if (pathIds) directLinks.set('sibling:' + pairKey(route.left.id,route.right.id),points);
     }
   }
-  exceptional.forEach(({ from, to, type, outside, fromLane, toLane }) => {
+  exceptional.forEach(({ from, to, type, outside, fromLane, toLane, family, route }) => {
     const edge = { marriage: 'marriage-edge', parent: 'parent-edge', sibling: 'sibling-edge' }[type];
     const fromY = from.row.marriageY + fromLane * CHANNEL;
     const toY = to.row.marriageY + toLane * CHANNEL;
-    const points = 'M ' + middle(from) + ' ' + bottom(from) + ' V ' + fromY + ' H ' + outside +
+    const start = type === 'parent' && route.right ? 'M ' + route.x + ' ' + junctionY(route) :
+      'M ' + middle(from) + ' ' + bottom(from);
+    const points = start + ' V ' + fromY + ' H ' + outside +
       ' V ' + toY + ' H ' + middle(to) + ' V ' + bottom(to);
-    relationships.push('<g><title>' + type + ' link across generation rows</title>' + line('exceptional ' + edge, points) + '</g>');
+    relationships.push(type === 'marriage' ? marriageControl(family,outside,fromY,points) :
+      '<g><title>' + type + ' link across generation rows</title>' + line('exceptional ' + edge, points) + '</g>');
     if (focus && (type === 'sibling' || (type === 'parent' && focus.highlightParentChild(from.id,to.id)))) focusSegments.push(points);
     if (pathIds) {
       const key = pairKey(from.id,to.id);

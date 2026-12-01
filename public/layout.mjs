@@ -203,7 +203,7 @@ export function maleLineView(tree, ancestor) {
   }
   const visible = new Set([...line, ...daughters]);
   const connections = [];
-  for (const family of families) {
+  for (const family of tree.families.filter(f => families.has(f))) {
     const parents = family.parents.filter(id => !daughters.has(id));
     for (const parent of parents) visible.add(parent);
     const children = family.children.filter(id => line.has(id) || daughters.has(id));
@@ -458,12 +458,15 @@ export function layoutTree(tree, show = null, connections = tree, highlighted = 
   let width = Math.max(800, ...placed.map(n => n.x + CARD_WIDTH + MARGIN));
 
   const exceptional = [];
+  const routedPairs = new Set();
   for (const family of connections.families) {
     const parents = family.parents.map(id => nodes.get(id)).filter(Boolean);
     if (!parents.length) continue;
     const [left, right] = parents.sort((a, b) => a.x - b.x);
     const row = left.row;
-    const adjacent = right && row === right.row && right.column === left.column + 1;
+    const pair = right && [left.id,right.id].sort().join(':');
+    const adjacent = right && row === right.row && right.column === left.column + 1 && !routedPairs.has(pair);
+    if (right) routedPairs.add(pair);
     const spread = right && row === right.row && !adjacent;
     const x = right && adjacent ? (left.x + CARD_WIDTH + right.x) / 2
       : right && spread ? (left.x + right.x + CARD_WIDTH) / 2 : left.x + CARD_WIDTH / 2;
@@ -474,36 +477,17 @@ export function layoutTree(tree, show = null, connections = tree, highlighted = 
       route.lane = allocate(row.marriageLanes, left.x + CARD_WIDTH / 2, right.x + CARD_WIDTH / 2);
       row.marriages.push(route);
     }
-    if (right && row !== right.row) exceptional.push({ from: left, to: right, type: 'marriage', family });
+    if (right && row !== right.row) exceptional.push({ from: left, to: right, type: 'marriage', family, route });
     for (const id of family.children) {
       const child = nodes.get(id);
       if (!child) continue;
       if (row.level !== child.row.level + 1) {
-        exceptional.push({ from: left, to: child, type: 'parent', family });
+        exceptional.push({ from: left, to: child, type: 'parent', family, route });
         continue;
       }
       route.groups.push(child);
     }
     if (route.groups.length) row.descendants.push(route);
-  }
-
-  for (const row of rows) {
-    const stems = row.descendants.filter(route => route.lane === null).map(route => route.x);
-    for (const route of row.descendants.filter(route => route.lane !== null)) {
-      route.x = attachmentX(route.left.x + CARD_WIDTH/2 + CHANNEL,
-        route.right.x + CARD_WIDTH/2 - CHANNEL, route.x, stems);
-      stems.push(route.x);
-    }
-    for (const route of row.descendants) {
-      // Reserve the centre of each card where possible. Offset a drop if an
-      // unrelated connector runs down the same column in this generation gap.
-      for (const child of route.groups) {
-        const centre = child.x + CARD_WIDTH / 2;
-        child.entryX = attachmentX(child.x + 18, child.x + CARD_WIDTH - 18, centre, stems.filter(x => x !== route.x));
-      }
-      const xs = [route.x, ...route.groups.map(child => child.entryX)];
-      route.childLane = allocate(row.descendantLanes, Math.min(...xs), Math.max(...xs));
-    }
   }
 
   for (const [a, b] of connections.siblingLinks) {
@@ -527,10 +511,29 @@ export function layoutTree(tree, show = null, connections = tree, highlighted = 
     edge.outside = outsideStart + CHANNEL * allocate(outsideLanes, Math.min(a,b), Math.max(a,b));
     edge.fromLane = allocate(edge.from.row.marriageLanes, edge.from.x + CARD_WIDTH/2, edge.outside);
     edge.toLane = allocate(edge.to.row.marriageLanes, edge.to.x + CARD_WIDTH/2, edge.outside);
+    if (edge.type === 'marriage') {
+      edge.route.x = edge.outside;
+      edge.route.lane = edge.fromLane;
+    }
   }
   width += CHANNEL * outsideLanes.length;
   let y = 67;
   for (const row of rows) {
+    const movable = route => route.lane !== null && route.right?.row === row;
+    const stems = row.descendants.filter(route => !movable(route)).map(route => route.x);
+    for (const route of row.descendants.filter(movable)) {
+      route.x = attachmentX(route.left.x + CARD_WIDTH/2 + CHANNEL,
+        route.right.x + CARD_WIDTH/2 - CHANNEL, route.x, stems);
+      stems.push(route.x);
+    }
+    for (const route of row.descendants) {
+      for (const child of route.groups) {
+        const centre = child.x + CARD_WIDTH / 2;
+        child.entryX = attachmentX(child.x + 18, child.x + CARD_WIDTH - 18, centre, stems.filter(x => x !== route.x));
+      }
+      const xs = [route.x, ...route.groups.map(child => child.entryX)];
+      route.childLane = allocate(row.descendantLanes, Math.min(...xs), Math.max(...xs));
+    }
     row.y = y;
     for (const id of row.ids) nodes.get(id).y = y + nodes.get(id).offset;
     const bottom = Math.max(...row.ids.map(id => nodes.get(id).y)) + CARD_HEIGHT;

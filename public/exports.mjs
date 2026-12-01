@@ -17,7 +17,7 @@ export function viewBackup(view, anchor, nameOnly) {
     const existing = singleParents.get(parent);
     if (existing) existing.children.push(...family.children);
     else {
-      const single = { ...family, children: [...family.children] };
+      const single = { id:family.id, parents:[parent], children:[...family.children] };
       singleParents.set(parent, single);
       families.push(single);
     }
@@ -32,7 +32,7 @@ function gedDate(input) {
   const exact = recordedDate.exec(input);
   if (exact && exact[1].startsWith('-')) {
     const year = String(-BigInt(exact[1])) + ' BCE';
-    return exact[2] ? Number(exact[3]) + ' ' + months[Number(exact[2])-1] + ' ' + year : year;
+    return [exact[3] && Number(exact[3]), exact[2] && months[Number(exact[2])-1],year].filter(Boolean).join(' ');
   }
   const match = /^(?:(c(?:irca)?\.?|about|before|after)\s+)?(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/i.exec(input);
   if (!match || Number(match[2]) < 1) return null;
@@ -50,7 +50,7 @@ export function exportGedcom(tree) {
   const { origin, unions, people: profiles } = indexTree(tree);
   const people = new Map(tree.people.map((person, index) => [person.id, '@I' + (index + 1) + '@']));
   const families = new Map(tree.families.map((family, index) => [family.id, '@F' + (index + 1) + '@']));
-  const lines = ['0 HEAD', '1 GEDC', '2 VERS 7.0', '1 SOUR FAMILY_TREE', '2 VERS 1.2', '2 NAME Family Tree Visualiser v1.2'];
+  const lines = ['0 HEAD', '1 GEDC', '2 VERS 7.0', '1 SOUR FAMILY_TREE', '2 VERS 1.3', '2 NAME Family Tree Visualiser v1.3'];
   function addText(level, tag, input) {
     const [first, ...rest] = input.split(/\r\n?|\n/);
     lines.push(level + ' ' + tag + (first ? ' ' + escapeAt(first) : ''));
@@ -90,7 +90,8 @@ export function exportGedcom(tree) {
   for (const family of tree.families) {
     lines.push('0 ' + families.get(family.id) + ' FAM', '1 HUSB ' + people.get(family.parents[0]));
     if (family.parents.length === 2) {
-      lines.push('1 WIFE ' + people.get(family.parents[1]), '1 MARR Y');
+      lines.push('1 WIFE ' + people.get(family.parents[1]));
+      addEvent('MARR',family.start,true);
     }
     const ranked = [...family.children].sort((a,b) => {
       const first = profiles.get(a), second = profiles.get(b);

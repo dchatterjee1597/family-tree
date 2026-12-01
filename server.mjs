@@ -47,5 +47,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  console.log('Family Tree Visualiser v1.2 is running at http://127.0.0.1:' + server.address().port);
+  console.log('Family Tree Visualiser v1.3 is running at http://127.0.0.1:' + server.address().port);
 });

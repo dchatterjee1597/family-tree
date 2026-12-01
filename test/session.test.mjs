@@ -27,9 +27,14 @@ test('siblings survive removal of both parents and cannot acquire another direct
   assert.throws(() => validateTree(bad), /sibling/i);
 });
 
-test('historical date entry, cap and chronology', () => {
-  assert.equal(profileDate('-12000','0101'),'-12000-01-01');
-  assert.equal(profileDate('0001',''),'0001');
+test('bounded year entry and historical backup chronology', () => {
+  for (const year of ['-12000','0001','0999','123','10000']) assert.throws(() => profileDate(year));
+  assert.equal(profileDate('1000'),'1000');
+  assert.equal(profileDate('2027','12'),'2027-12');
+  assert.equal(profileDate('2027','12','31'),'2027-12-31');
+  for (const [m,d] of [['','01'],['1',''],['13',''],['02','1'],['02','29'],['04','31']]) {
+    assert.throws(() => profileDate('2027',m,d));
+  }
   assert.throws(() => profileDate('2028',''),/2027/);
   const t = fixture('A');
   Object.assign(t.people[0],{ born:'-0002',died:'-0003',status:'deceased' });

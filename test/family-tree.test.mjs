@@ -73,11 +73,12 @@ test('recording a marriage moves all previously linked children under the couple
   assert.equal(layoutTree(tree).nodes.get('My-child').row.level, -1);
 });
 
-test('siblings with unknown parents can be linked and a second marriage is rejected', () => {
+test('siblings with unknown parents can be linked and children belong to a chosen marriage', () => {
   const tree = sample(['Me', 'Sibling', 'Spouse', 'Child', 'Other']);
   addRelative(tree, 'Me', 'sibling', 'Sibling');
   addRelative(tree, 'Me', 'spouse', 'Spouse');
-  assert.throws(() => addRelative(tree, 'Me', 'spouse', 'Other'), /only one spouse/);
+  addRelative(tree, 'Me', 'spouse', 'Other');
+  assert.throws(() => addRelative(tree,'Me','child','Child'), /Choose/);
   const marriage = tree.families.find(item => item.parents.includes('Spouse'));
   addRelative(tree, 'Me', 'child', 'Child', { familyId: marriage.id });
   const layout = layoutTree(tree);
@@ -339,18 +340,18 @@ test('trace highlights only the used marriage arm and child drops, with rings on
   }
 });
 
-test('v2 single-parent families on either side snap to the marriage on load', () => {
+test('older backups retain the exact single-parent links they recorded', () => {
   const tree = sample(['A','B','C','D']);
   tree.schemaVersion = 2;
   tree.families = [{id:'pair',parents:['A','B'],children:[]},{id:'one',parents:['A'],children:['C']},{id:'two',parents:['B'],children:['D']}];
   const upgraded = readTree(tree);
-  assert.deepEqual(upgraded.families,[{id:'pair',parents:['A','B'],children:['C','D']}]);
+  assert.deepEqual(upgraded.families,tree.families);
   assert.equal(tree.families.length,3);
   tree.people.push(newPerson({name:'E'},'E'));
   tree.families.push({id:'old',parents:['A','E'],children:[]});
   const historic = readTree(tree);
   assert.deepEqual(indexTree(historic).origin.get('C').parents,['A']);
-  assert.deepEqual(indexTree(historic).origin.get('D').parents,['A','B']);
+  assert.deepEqual(indexTree(historic).origin.get('D').parents,['B']);
   assert.deepEqual(readTree(structuredClone(historic)),historic);
   snapChildToMarriage(historic,'C','old');
   assert.deepEqual(indexTree(historic).origin.get('C').parents,['A','E']);
@@ -453,7 +454,7 @@ test('nickname-only profiles and split date fields validate', () => {
   tree.people[0].nicknames = [];
   assert.throws(() => validateTree(tree),/given name or a nickname/);
   assert.equal(profileDate('1967',''),'1967');
-  assert.equal(profileDate('2000','0229'),'2000-02-29');
+  assert.equal(profileDate('2000','02','29'),'2000-02-29');
   for (const [year,day] of [['1900','0229'],['','0102'],['123',''],['2000','1232']]) {
     assert.throws(() => profileDate(year,day));
   }

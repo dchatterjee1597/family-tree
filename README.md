@@ -1,4 +1,4 @@
-# Family Tree Visualiser v1.2
+# Family Tree Visualiser v1.3
 
 Build a family tree, explore connections across generations, and export an editable backup or a printable chart. The visualiser runs in a desktop browser and keeps family records on the visitor’s device.
 
@@ -6,7 +6,7 @@ Build a family tree, explore connections across generations, and export an edita
 
 ## Use the website
 
-[Open Family Tree Visualiser](https://family-tree-visualiser.dchatterjee1597.workers.dev)
+[Open Family Tree Visualiser v1.3](https://family-tree-visualiser.dchatterjee1597.workers.dev)
 
 Enter a username and select **Request access**. Return in the same browser to check approval. Once approved, you can use the editor on future visits. A new browser or device needs its own request. **How to use this tool** opens the guide on both the public landing page and the editor ribbon.
 
@@ -33,8 +33,8 @@ The local editor needs Node.js 22 or newer and runs without installing packages 
 
 1. Choose **Add myself** to enter the starting person. **Explore an example** opens a fictional tree with four generations. Edits to the example are temporary.
 2. Select a card and add a parent, sibling, spouse or child. Use **Link a person already in the tree** when their record already exists.
-3. Add a spouse to connect a married pair. Children of either person then descend from the marriage connector, including children entered earlier. A person with no recorded spouse can have children directly. New relationships allow one spouse per person.
-4. Enter a given name or a nickname. **Add another nickname** allows up to three. Enter a birth or death year as YYYY and optionally the month and day as MMDD. Enter CE years through 2027, or prefix a BCE year with a minus sign. Death fields are enabled for deceased people. Older free-text dates can be kept, cleared or replaced.
+3. Record up to six distinct spouses per person, including former spouses. Each marriage has its own connector, even when the same partners remarry. Select it to edit dates, status, duration, marriage numbers, or add a child. Marriage numbers are specific to each partner. Explicit numbers take priority, followed by dates and original entry order. Several marriages can be current.
+4. Enter a given name or a nickname. **Add another nickname** allows up to three. Enter a four-digit year from 1000 through 2027, then optionally a two-digit month and day. Death fields are enabled for deceased people. Older historical dates can be kept, cleared or replaced. Add a JPEG, PNG or WebP portrait to store a 64 × 64 thumbnail in the full JSON backup.
 5. Set **Sibling order** on each sibling, using 1 for the eldest. Within a group, numbered households appear first, reading left to right in one continuous sibling group. Spouses stay together.
 6. Select a card and click **Focus** to show that person, their direct ancestors and descendants, their own siblings, and the spouses of those relatives. Turn on **Highlight Direct Relations** to add gold borders and connectors to the direct line and siblings, mute spouse-only cards and mark the focus person with a double outline.
 7. Large sibling groups stay together with their spouses. Cousin groups use separate horizontal space, with a shallow vertical offset for neighbouring large groups. Use the zoom controls and drag to explore.

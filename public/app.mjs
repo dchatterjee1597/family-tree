@@ -1,7 +1,7 @@
 import {
   addRelative, blankTree, deletePerson, genderLabels, indexTree, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
-  newPerson, profileDate, recordedDate, directRelativeIds, relationshipPath,
-  siblingsOf, snapChildToMarriage, unlinkFamilyChild, unlinkMarriage, validateTree, readTree,
+  newPerson, profileDate, recordedDate, directRelativeIds, relationshipPath, marriageStatus, marriageNumbers, marriageDuration, MAX_SPOUSES,
+  siblingsOf, placeChild, unlinkFamilyChild, unlinkMarriage, validateTree, readTree, SINGLE_PARENT,
 } from './model.mjs';
 import { focusLineage, CARD_HEIGHT, CARD_WIDTH, layoutTree, maleLineView, relationshipTraceTree } from './layout.mjs';
 import { buildChart, exportLayout, fullName, generationName, traceReadout, withTraceCaption } from './chart.mjs';
@@ -276,12 +276,21 @@ function renderSidebar(person) {
   const { id } = person;
   const family = index.origin.get(id);
   const parents = family?.parents || [];
-  const spouses = index.unions.get(id).flatMap(group => group.parents.filter(relative => relative !== id));
+  const spouses = [...new Set(index.unions.get(id).flatMap(group => group.parents.filter(relative => relative !== id)))];
   const children = index.unions.get(id).flatMap(group => group.children);
   const siblings = siblingsOf(sidebarTree, id, index);
+  const stepSiblings = new Set();
+  for (const parent of parents) for (const marriage of index.unions.get(parent)) {
+    for (const partner of marriage.parents.filter(p => !parents.includes(p))) {
+      for (const group of index.unions.get(partner)) for (const child of group.children) {
+        if (child !== id && !siblings.includes(child)) stepSiblings.add(child);
+      }
+    }
+  }
   const relatives = [
     ['Parents', focusView ? parents.filter(parent => focusView.highlightParentChild(parent,id)) : parents],
     ['Siblings', focusView ? siblings.filter(sibling => id === branch || sibling === branch) : siblings],
+    ['Step-siblings', [...stepSiblings].filter(child => !focusView || focusView.visible.has(child))],
     ['Spouses', focusView ? spouses.filter(spouse => focusView.line.has(id) || focusView.line.has(spouse) ||
       focusView.siblings.has(id) || focusView.siblings.has(spouse)) : spouses],
     ['Children', focusView ? children.filter(child => focusView.highlightParentChild(id,child)) : children],
@@ -292,7 +301,8 @@ function renderSidebar(person) {
       '<button class="relative-link" type="button" data-jump="' + id + '">' + escape(fullName(index.people.get(id))) + '</button>').join('') + '</div>');
   const generation = layout?.nodes.get(id)?.row.level;
   sidebar.innerHTML =
-    '<div class="person-header"><div class="person-header-inner"><h2>' + escape(fullName(person)) + '</h2><p>' +
+    '<div class="person-header">' + (person.photo ? '<img width="64" height="64" alt="" src="' + escape(person.photo) + '">' : '') +
+    '<div class="person-header-inner"><h2>' + escape(fullName(person)) + '</h2><p>' +
     (generation === undefined ? '' : escape(generationName(generation))) + (tree.homeId === id ? ' · Starting person' : '') +
     '</p></div><button type="button" class="close" data-act="close" aria-label="Close person details">×</button></div>' +
     '<div class="person-badges"><span class="status-pill ' + person.status + '">' + statusLabels[person.status] + '</span>' +
@@ -304,16 +314,17 @@ function renderSidebar(person) {
     (person.seniority ? '<p class="subtle">Sibling order · ' + person.seniority + '</p>' : '') +
     (maleView || traceTree ? '' : '<section><h3 class="subhead">Add a relative</h3><div class="relative-buttons">' +
     Object.keys(labels).map(type => '<button class="button secondary" type="button" data-act="' + type + '"' +
-      (type === 'spouse' && spouses.length ? ' disabled title="A spouse is already recorded"' : '') +
       (type === 'parent' && parents.length === 2 ? ' disabled title="Two parents already recorded"' : '') +
       '><span aria-hidden="true">＋</span>' + labels[type][0].toUpperCase() + labels[type].slice(1) + '</button>').join('') +
     '</div></section>') +
     '<section><h3 class="subhead">Immediate family</h3>' +
     (groups.join('') || '<p class="subtle">No relatives linked yet.</p>') + '</section>' +
+    (!maleView && !traceTree && spouses.length ? '<section><h3 class="subhead">Marriage records</h3>' +
+      marriageOptions(id).map(({family,label}) => '<button class="relative-link" type="button" data-marriage="' +
+        family.id + '">' + escape(label) + '</button>').join('') + '</section>' : '') +
     (person.notes ? '<section><h3 class="subhead">Notes</h3><p class="note">' + escape(person.notes) + '</p></section>' : '') +
     (maleView || traceTree ? '' : '<section class="person-actions"><button class="quiet-button" type="button" data-act="edit">Edit person</button>' +
-    (parents.length === 1 && index.unions.get(parents[0]).some(group => group.parents.length === 2)
-      ? '<button class="quiet-button" type="button" data-act="snap">Snap to marriage</button>' : '') +
+    (parents.length ? '<button class="quiet-button" type="button" data-act="placement">Edit parent link</button>' : '') +
     (groups.length ? '<button class="quiet-button" type="button" data-act="links">Manage links</button>' : '') +
     (tree.homeId !== id ? '<button class="quiet-button" type="button" data-act="home">Make starting person</button>' : '') +
     '<button class="quiet-button danger" type="button" data-act="delete">Delete person</button></section>');
@@ -331,6 +342,7 @@ function openDialog(title, submit, inner, callback) {
   el('dialog-title').textContent = title;
   el('dialog-submit').textContent = submit;
   el('dialog-content').innerHTML = inner;
+  form.querySelectorAll('[data-date]').forEach(syncDateInputs);
   el('dialog-error').hidden = true;
   form.autocomplete = 'off';
   dialog.showModal();
@@ -364,7 +376,47 @@ form.addEventListener('submit', async event => {
 });
 for (const id of ['dialog-close', 'dialog-cancel']) el(id).addEventListener('click', () => dialog.close());
 dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-dialog.addEventListener('close', () => { action = null; });
+dialog.addEventListener('close', () => { if (!dialog.open) action = null; });
+
+function editableDate(raw) {
+  const match = recordedDate.exec(raw);
+  return match && +match[1] >= 1000 && +match[1] <= 2027 ? match : null;
+}
+
+function dateFields(key, label, raw = '', disabled = false) {
+  const match = editableDate(raw);
+  const input = (part, value) => {
+    const length = part === 'YYYY' ? 4 : 2;
+    return '<input aria-label="' + label + ' ' + part + '" name="' + key + part +
+      '" inputmode="numeric" pattern="[0-9]{' + length + '}" maxlength="' + length +
+      '" placeholder="' + part + '" value="' + (value || '') + '">';
+  };
+  return '<fieldset class="field date-fields" data-date="' + key + '"' + (disabled ? ' disabled' : '') +
+    '><legend>' + label + '</legend><div class="date-pair">' + input('YYYY',match?.[1]) +
+    input('MM',match?.[2]) + input('DD',match?.[3]) + '</div>' +
+    (raw && !match ? '<label><input type="checkbox" name="clear' + key + '"> Clear previous date · ' + escape(raw) + '</label>' : '') + '</fieldset>';
+}
+
+function syncDateInputs(group) {
+  const [year, month, day] = group.querySelectorAll('.date-pair input');
+  month.disabled = !/^[0-9]{4}$/.test(year.value) || +year.value < 1000 || +year.value > 2027;
+  day.disabled = month.disabled || !/^(0[1-9]|1[0-2])$/.test(month.value);
+  if (group.dataset.date === 'end') {
+    const status = form.elements.maritalStatus;
+    status.disabled = !month.disabled;
+    if (status.disabled) status.value = 'ended';
+  }
+}
+
+form.addEventListener('input', event => {
+  const group = event.target.closest('[data-date]');
+  if (group) syncDateInputs(group);
+});
+
+function formDate(fields,key,previous = '') {
+  const entered = profileDate(fields.get(key+'YYYY') || '',fields.get(key+'MM') || '',fields.get(key+'DD') || '');
+  return !entered && previous && !editableDate(previous) && !fields.has('clear'+key) ? previous : entered;
+}
 
 function personFields(person = {}) {
   const field = (name, value, label, max, required = false, placeholder = '') =>
@@ -372,15 +424,6 @@ function personFields(person = {}) {
     '"' + (required ? ' required' : '') + (placeholder ? ' placeholder="' + placeholder + '"' : '') + '></label>';
   const nicknameFields = (person.nicknames?.length ? person.nicknames : ['']).map(value =>
     field('nickname', value, 'Nickname', MAX_NICKNAME_LENGTH)).join('');
-  function dateFields(key, label) {
-    const raw = person[key] || '';
-    const match = recordedDate.exec(raw);
-    const input = (part, value) => '<input aria-label="' + label + ' ' + part + '" name="' + key + part +
-      '" ' + (part === 'YYYY' ? 'pattern="(-[0-9]+|[0-9]{4})" maxlength="94" title="YYYY or a negative year for BCE"' : 'inputmode="numeric" pattern="[0-9]{4}" maxlength="4"') + ' placeholder="' + part + '" value="' + value + '">';
-    return '<fieldset class="field date-fields" data-date="' + key + '"' + (key === 'died' && person.status !== 'deceased' ? ' disabled' : '') + '><legend>' + label + '</legend><div class="date-pair">'  + input('YYYY', match?.[1] || '') +
-      input('MMDD', (match?.[2] || '') + (match?.[3] || '')) + '</div>' +
-      (raw && !match ? '<label><input type="checkbox" name="clear' + key + '"> Clear previous date · ' + escape(raw) + '</label>' : '') + '</fieldset>';
-  }
   return '<div class="form-fields"><div class="form-row">' +
     field('name', person.name, 'Given name(s)', 120) + field('surname', person.surname, 'Family name', 100) +
     '</div><div class="form-row"><label class="field">Gender<select name="gender"><option value="">Unspecified</option>' +
@@ -388,8 +431,10 @@ function personFields(person = {}) {
       (value === person.gender ? ' selected' : '') + '>' + label + '</option>').join('') +
     '</select></label><label class="field">Life status<select name="status">' + Object.entries(statusLabels).map(([value, label]) =>
       '<option value="' + value + '"' + (value === person.status ? ' selected' : '') + '>' + escape(label.slice(2)) + '</option>').join('') +
-    '</select></label></div><div class="form-row">' + dateFields('born', 'Birth') + dateFields('died', 'Death') +
-    '</div><div class="nickname-fields">' + nicknameFields +
+    '</select></label></div><div class="form-row">' + dateFields('born', 'Birth',person.born) + dateFields('died', 'Death',person.died,person.status !== 'deceased') +
+    '</div><label class="field">Portrait<input type="file" name="portrait" accept="image/jpeg,image/png,image/webp"></label>' +
+    (person.photo ? '<label><input type="checkbox" name="removePhoto"> Remove current portrait</label>' : '') +
+    '<div class="nickname-fields">' + nicknameFields +
     '</div><button class="quiet-button" type="button" id="more-nickname"' + (person.nicknames?.length === 3 ? ' hidden' : '') +
     '>＋ Add another nickname</button><label class="field">Sibling order (1 = eldest)<input type="number" min="1" step="1" name="seniority" value="' +
     (person.seniority || '') + '"></label><label class="field">Notes and sources<textarea name="notes" maxlength="4000" rows="3">' +
@@ -410,21 +455,35 @@ form.addEventListener('change', event => {
   if (event.target.name === 'status') form.querySelector('[data-date="died"]').disabled = event.target.value !== 'deceased';
 });
 
-function personFromForm(fields, id) {
+async function personFromForm(fields, id) {
+  const original = id && getPerson(id);
   for (const key of ['born','died']) {
     if (key === 'died' && fields.get('status') !== 'deceased') {
       const old = id && getPerson(id);
       fields.set('died', old?.status === 'unknown' && fields.get('status') === 'unknown' ? old.died : '');
       continue;
     }
-    const year = fields.get(key + 'YYYY'), day = fields.get(key + 'MMDD');
-    const old = id && getPerson(id)?.[key];
-    const legacy = old && !recordedDate.test(old);
-    const entered = day ? year + '-' + day.slice(0,2) + '-' + day.slice(2) : year;
-    const keepPrevious = old && (old === entered || (legacy && !year && !day && !fields.has('clear' + key)));
-    fields.set(key, keepPrevious ? old : profileDate(year, day));
+    fields.set(key, formDate(fields,key,original?.[key]));
   }
-  return newPerson({ ...Object.fromEntries(fields), nicknames: fields.getAll('nickname') }, id);
+  let photo = fields.has('removePhoto') ? '' : original?.photo;
+  const file = fields.get('portrait');
+  if (file?.size) {
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Choose a JPEG, PNG or WebP portrait.');
+    const bitmap = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      const scale = 64 / Math.max(bitmap.width,bitmap.height);
+      const w = bitmap.width * scale, h = bitmap.height * scale;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bitmap,(64-w)/2,(64-h)/2,w,h);
+      photo = canvas.toDataURL('image/png');
+    } finally { bitmap.close(); }
+  }
+  const person = newPerson({ ...Object.fromEntries(fields), photo, nicknames: fields.getAll('nickname') }, id);
+  if (original?.singleParentOnly) person.singleParentOnly = true;
+  return person;
 }
 
 function peopleOptions(exclude = []) {
@@ -441,7 +500,7 @@ function plainSelect(name, label, options) {
 function openPerson(person) {
   openDialog(person ? 'Edit person' : 'Add yourself', 'Save person', personFields(person), async fields => {
     const next = structuredClone(tree);
-    const updated = personFromForm(fields, person?.id);
+    const updated = await personFromForm(fields, person?.id);
     if (person) next.people = next.people.map(item => item.id === person.id ? updated : item);
     else {
       next.people.push(updated);
@@ -454,41 +513,119 @@ function openPerson(person) {
   });
 }
 
-function openRelative(type, anchor) {
+function marriageOptions(id) {
+  const families = tree.families.filter(f => f.parents.length === 2 && f.parents.includes(id));
+  const numbers = marriageNumbers(families,id);
+  return families.map(family => {
+    const spouse = getPerson(family.parents.find(p => p !== id));
+    const label = '#' + numbers.get(family.id) + ' · ' + fullName(spouse) + ' · ' + marriageStatus(family) +
+      (family.start || family.end ? ' (' + [family.start || '?',family.end || '…'].join('–') + ')' : '');
+    return {family,label};
+  }).sort((a,b) => numbers.get(a.family.id) - numbers.get(b.family.id));
+}
+
+function marriageFields(family = {}, names = ['This person','Spouse']) {
+  const status = marriageStatus(family);
+  const order = i => '<label class="field">Marriage number for ' + escape(names[i]) +
+    '<input name="order' + i + '" type="number" min="1" step="1" placeholder="Automatic" value="' +
+    (family.orders?.[family.parents?.[i]] || '') + '"></label>';
+  return '<div class="form-fields">' + plainSelect('maritalStatus','Marriage status',
+    ['unknown','current','ended'].map(s => '<option value="' + s + '"' + (s === status ? ' selected' : '') + '>' +
+      s[0].toUpperCase()+s.slice(1)+'</option>').join('')) + '<div class="form-row">' +
+    dateFields('start','Marriage start',family.start) + dateFields('end','Marriage end',family.end) +
+    '</div><label class="field">Reported duration<input name="duration" maxlength="80" value="' +
+    escape(family.duration || '') + '"></label><div class="form-row">' + order(0) + order(1) + '</div></div>';
+}
+
+function marriageValues(fields, parents) {
+  const end = formDate(fields,'end');
+  const orders = Object.fromEntries(parents.flatMap((id,i) => fields.get('order'+i) ? [[id,Number(fields.get('order'+i))]] : []));
+  return { status:end ? 'ended' : fields.get('maritalStatus'), start:formDate(fields,'start'),
+    end, duration:fields.get('duration').trim(), orders };
+}
+
+function openMarriage(id) {
+  if (maleView || traceTree) return;
+  const family = tree.families.find(f => f.id === id && f.parents.length === 2);
+  if (!family) return;
+  const names = family.parents.map(p => fullName(getPerson(p)));
+  const numbers = family.parents.map((id,i) => names[i] + ' #' + marriageNumbers(tree.families,id).get(family.id));
+  const duration = marriageDuration(family);
+  function saveMarriage(fields) {
+    const next = structuredClone(tree);
+    Object.assign(next.families.find(f => f.id === id), marriageValues(fields,family.parents));
+    commit(next);
+    render();
+  }
+  openDialog('Marriage · ' + names.join(' & '),'Save marriage',
+    '<p>' + escape(numbers.join(' · ')) + (duration ? ' · Duration ' + escape(duration) : '') + '</p>' +
+    marriageFields(family,names) +
+    '<button type="button" class="button secondary" id="connector-child">Save and add child to this marriage</button>', saveMarriage);
+  el('connector-child').onclick = () => {
+    if (!form.reportValidity()) return;
+    try {
+      saveMarriage(new FormData(form));
+      dialog.close();
+      openRelative('child',getPerson(family.parents[0]),id);
+    } catch (error) { dialogError(error.message); }
+  };
+}
+
+function openRelative(type, anchor, connectorId) {
   const index = indexTree(tree);
   const marriages = index.unions.get(anchor.id).filter(family => family.parents.length === 2);
-  const existing = peopleOptions([...directRelativeIds(tree, anchor.id, index)]);
+  const excluded = directRelativeIds(tree, anchor.id, index);
+  if (type === 'spouse') for (const f of marriages) excluded.delete(f.parents.find(id => id !== anchor.id));
+  const spouseIds = new Set(marriages.map(f => f.parents.find(id => id !== anchor.id)));
+  const atLimit = type === 'spouse' && spouseIds.size >= MAX_SPOUSES;
+  if (atLimit) for (const p of tree.people) if (!spouseIds.has(p.id)) excluded.add(p.id);
+  const existing = peopleOptions([...excluded]);
   const second = index.origin.get(anchor.id)?.parents.length === 1;
   let prefix = '';
-  if (type === 'child' && marriages.length > 1) {
-    prefix = plainSelect('family', 'Show this child under', marriages.map(family =>
-      '<option value="' + family.id + '">Marriage with ' + escape(fullName(getPerson(family.parents.find(id => id !== anchor.id)))) +
-      '</option>').join(''));
+  if (type === 'child') {
+    if (connectorId) prefix = '<p>Child of ' + escape(marriageOptions(anchor.id).find(item => item.family.id === connectorId).label) + '</p>';
+    else if (marriages.length > 1) prefix = plainSelect('family','Show this child under','<option value="">Choose a parent or marriage</option>' +
+      marriageOptions(anchor.id).map(({family,label}) => '<option value="' + family.id + '">' + escape(label) + '</option>').join('') +
+      '<option value="' + SINGLE_PARENT + '">' + escape(fullName(anchor)) + ' only</option>');
+    else prefix = '<label class="link-option"><input type="checkbox" name="single"> Keep linked to ' + escape(fullName(anchor)) + ' only</label>';
   }
   if (type === 'parent' && second) {
-    prefix = '<p class="dialog-help">Adding a second parent places this person under a marriage between both parents. '
-      + 'Children recorded under either parent will join the marriage.</p>';
+    prefix = '<p class="dialog-help">Adding a second parent connects this child to the parents’ marriage.</p>';
   }
   if (type === 'spouse') {
-    prefix = '<p class="dialog-help">Children already linked to either person will join this marriage.</p>';
+    prefix = (atLimit ? '<p>Six spouses are recorded. Choose an existing spouse to record a remarriage.</p>' : '') +
+      '<details><summary>Marriage details</summary>' + marriageFields({},[fullName(anchor),'the other spouse']) + '</details>';
   }
   const link = existing ? '<label class="link-option"><input id="link-existing" type="checkbox"> Link a person already in the tree</label>' +
     '<div id="existing-fields" hidden>' + plainSelect('existing', 'Choose a person', existing) + '</div>' : '';
-  openDialog('Add ' + type + ' for ' + fullName(anchor), 'Save ' + type, prefix + link +
+  openDialog('Add ' + type + ' for ' + fullName(anchor), 'Save ' + type, prefix + link + (type === 'parent' ? '<div id="parent-placement"></div>' : '') +
     '<fieldset id="new-fields" class="new-fields">' + personFields() + '</fieldset>', async fields => {
     const next = structuredClone(tree);
     const linking = el('link-existing')?.checked;
-    const relative = linking ? getPerson(fields.get('existing')) : personFromForm(fields);
+    const relative = linking ? getPerson(fields.get('existing')) : await personFromForm(fields);
     if (!relative) throw new Error('Choose a person to link.');
     if (!linking) next.people.push(relative);
-    const choice = fields.get('family');
-    addRelative(next, anchor.id, type, relative.id, { familyId: choice && choice !== 'single' ? choice : null });
+    const choice = connectorId || (fields.has('single') ? SINGLE_PARENT : fields.get('family'));
+    const marriage = type === 'spouse' ? marriageValues(fields,[anchor.id,relative.id]) : undefined;
+    addRelative(next, anchor.id, type, relative.id, { familyId:choice, marriage });
     commit(next);
     selected = relative.id;
     path = [];
     announce(fullName(relative) + ' linked as ' + type + '.');
     render('selection');
   });
+  function parentPlacement() {
+    if (type !== 'parent') return;
+    const parent = el('link-existing')?.checked && el('existing-fields').querySelector('select').value;
+    const other = index.origin.get(anchor.id)?.parents[0];
+    const options = parent ? marriageOptions(parent).filter(item => !other || item.family.parents.includes(other)) : [];
+    const placement = el('parent-placement');
+    if (options.length > 1) placement.innerHTML = plainSelect('family','Show this child under','<option value="">Choose placement</option>' +
+      options.map(({family,label}) => '<option value="' + family.id + '">' + escape(label) + '</option>').join('') +
+      (other ? '' : '<option value="' + SINGLE_PARENT + '">This parent only</option>'));
+    else placement.innerHTML = other ? '' : '<label><input type="checkbox" name="single"> Keep linked to this parent only</label>';
+  }
+  parentPlacement();
   if (existing) {
     const checkbox = el('link-existing');
     const selector = el('existing-fields').querySelector('select');
@@ -498,14 +635,22 @@ function openRelative(type, anchor) {
       selector.disabled = !checkbox.checked;
       el('new-fields').hidden = checkbox.checked;
       el('new-fields').disabled = checkbox.checked;
+      parentPlacement();
       if (checkbox.checked) selector.focus();
     });
+    selector.addEventListener('change',parentPlacement);
+    if (atLimit) {
+      checkbox.checked = true;
+      checkbox.dispatchEvent(new Event('change'));
+      checkbox.disabled = true;
+    }
   }
   el('new-fields').querySelector('input')?.focus();
 }
 
 function openManagement(person) {
   const index = indexTree(tree);
+  const marriages = new Map(marriageOptions(person.id).map(({family,label}) => [family.id,label]));
   const items = [];
   const family = index.origin.get(person.id);
   if (family) items.push({
@@ -518,7 +663,8 @@ function openManagement(person) {
     });
     const spouse = group.parents.find(id => id !== person.id);
     if (spouse && !group.children.length) items.push({
-      label: 'Marriage · ' + fullName(getPerson(spouse)), apply: next => unlinkMarriage(next, group.id),
+      label: 'Marriage · ' + marriages.get(group.id),
+      apply: next => unlinkMarriage(next, group.id),
     });
   }
   for (const pair of tree.siblingLinks) {
@@ -546,6 +692,7 @@ function openManagement(person) {
 el('sidebar').addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.dataset.marriage) return openMarriage(button.dataset.marriage);
   if (button.dataset.jump) return jump(button.dataset.jump);
   const mode = button.dataset.act;
   const person = getPerson(selected);
@@ -556,16 +703,23 @@ el('sidebar').addEventListener('click', event => {
     openRelative(mode, person);
   } else if (mode === 'edit') {
     openPerson(person);
-  } else if (mode === 'snap') {
-    const index = indexTree(tree);
-    const parent = index.origin.get(person.id).parents[0];
-    const choices = index.unions.get(parent).filter(f => f.parents.length === 2).map(f =>
-      '<option value="' + f.id + '">' + f.parents.map(id => escape(fullName(getPerson(id)))).join(' and ') + '</option>');
-    openDialog('Snap child to marriage', 'Snap to marriage', plainSelect('pair','Recorded parents',choices.join('')), async fields => {
+  } else if (mode === 'placement') {
+    const origin = indexTree(tree).origin.get(person.id);
+    const choices = new Map();
+    for (const parent of origin.parents) {
+      choices.set('single:'+parent,{parent,familyId:SINGLE_PARENT,label:fullName(getPerson(parent)) + ' only'});
+      for (const {family,label} of marriageOptions(parent)) {
+        if (!choices.has(family.id)) choices.set(family.id,{parent,familyId:family.id,label:fullName(getPerson(parent))+' · '+label});
+      }
+    }
+    const current = origin.parents.length === 1 ? 'single:'+origin.parents[0] : origin.id;
+    const options = [...choices].map(([key,c]) => '<option value="'+key+'"'+(key === current ? ' selected' : '')+'>'+escape(c.label)+'</option>');
+    openDialog('Edit parent link', 'Save parent link', plainSelect('placement','Show this child under',options.join('')), fields => {
       const next = structuredClone(tree);
-      snapChildToMarriage(next, person.id, fields.get('pair'));
+      const choice = choices.get(fields.get('placement'));
+      placeChild(next, person.id,choice.parent,choice.familyId);
       commit(next);
-      announce('Child connected to the marriage.');
+      announce('Parent link updated.');
       render('selection');
     });
   } else if (mode === 'links') {
@@ -752,6 +906,8 @@ document.addEventListener('pointerdown', event => {
 });
 
 chart.addEventListener('click', event => {
+  const connector = event.target.closest('[data-marriage]');
+  if (connector) return openMarriage(connector.dataset.marriage);
   const node = event.target.closest('[data-person]');
   if (node) {
     selected = node.dataset.person;
@@ -759,6 +915,11 @@ chart.addEventListener('click', event => {
   }
 });
 chart.addEventListener('keydown', event => {
+  const connector = event.target.closest('[data-marriage]');
+  if (connector && (event.key === 'Enter' || event.key === ' ')) {
+    event.preventDefault();
+    return openMarriage(connector.dataset.marriage);
+  }
   const node = event.target.closest('[data-person]');
   if (node && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
@@ -767,7 +928,7 @@ chart.addEventListener('keydown', event => {
   }
 });
 plane.addEventListener('pointerdown', event => {
-  if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('[data-person]')) return;
+  if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('[data-person],[data-marriage]')) return;
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: plane.scrollLeft, top: plane.scrollTop };
   plane.setPointerCapture(event.pointerId);
   plane.classList.add('grabbing');

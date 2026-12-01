@@ -73,7 +73,7 @@ function landing(status) {
     declined: '<h2>Request declined</h2><p>Contact the site owner if you expected access.</p>',
     revoked: '<h2>Access revoked</h2><p>Contact the site owner to restore this browser’s access.</p>',
   };
-  return page('Family Tree Visualiser', '<p>Build a family tree, explore how people are related, and export a chart or editable backup.</p><p>The editor requires an approved browser on a desktop with a window of at least 1024 × 600 pixels. Your family records stay on your device.</p>' +
+  return page('Family Tree Visualiser v1.3', '<p>Build a family tree, explore how people are related, and export a chart or editable backup.</p><p>The editor requires an approved browser on a desktop with a window of at least 1024 × 600 pixels. Your family records stay on your device.</p>' +
     messages[status] + '<button class="button secondary" type="button" data-guide>How to use this tool</button>');
 }
 function signIn(error = '') {

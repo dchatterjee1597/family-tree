@@ -1,4 +1,7 @@
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+export const MAX_SPOUSES = 6;
+// Outside the family ID alphabet, so imported IDs cannot collide with this choice.
+export const SINGLE_PARENT = ':single';
 export const MAX_PEOPLE = 5000;
 export const MAX_NICKNAMES = 3;
 export const MAX_NICKNAME_LENGTH = 80;
@@ -15,6 +18,7 @@ export function newPerson(fields, id = crypto.randomUUID()) {
     status: fields.status || 'unknown', born: fields.born?.trim() || '',
     died: fields.died?.trim() || '', notes: fields.notes?.trim() || '',
     ...(fields.seniority ? { seniority: Number(fields.seniority) } : {}),
+    ...(fields.photo ? { photo: fields.photo } : {}),
     gender: fields.gender || '', nicknames: (fields.nicknames || []).map(value => value.trim()).filter(Boolean) };
 }
 
@@ -44,29 +48,16 @@ function cappedString(value, limit, label, multiline = false) {
 }
 
 export function readTree(tree) {
-  if (![1, 2].includes(tree?.schemaVersion)) return validateTree(tree);
+  if (![1, 2, 3].includes(tree?.schemaVersion)) return validateTree(tree);
   const next = structuredClone(tree);
   next.schemaVersion = SCHEMA_VERSION;
   if (tree.schemaVersion === 1 && Array.isArray(next.people)) {
     next.people = next.people.map(person => ({ gender: '', nicknames: [], ...person }));
   }
-  const counts = new Map();
-  for (const f of next.families || []) {
-    if (f.parents?.length === 2) for (const id of f.parents) counts.set(id, (counts.get(id) || 0) + 1);
-  }
-  for (const f of next.families || []) {
-    if (f.parents?.length === 2 && f.parents.some(id => counts.get(id) > 1)) f.legacyMarriage = true;
-  }
-  validateTree(next);
-  for (const pair of next.families.filter(f => f.parents.length === 2)) {
-    // Old single-parent records can describe a child who is also the recorded spouse.
-    // Preserve an exceptional historical link if moving it would create an ancestry cycle.
-    for (const single of next.families.filter(f => f.parents.length === 1 && counts.get(f.parents[0]) === 1 && pair.parents.includes(f.parents[0]))) {
-      for (const child of [...single.children]) {
-        const other = pair.parents.find(id => id !== single.parents[0]);
-        if (child === other || ancestorsOf(next, other).has(child)) continue;
-        attachChild(next, child, pair, single);
-      }
+  for (const person of next.people || []) {
+    for (const field of ['born','died']) {
+      // Older imports accepted years such as "845" as well as "0845".
+      if (typeof person[field] === 'string') person[field] = person[field].replace(/^(\d{1,3})(?=-|$)/, year => year.padStart(4,'0'));
     }
   }
   return validateTree(next);
@@ -79,21 +70,17 @@ export function ancestorsOf(tree, id, index = indexTree(tree)) {
 }
 
 // Four digits for CE years. A leading minus denotes a historical BCE year (no year zero).
-export const recordedDate = /^(-[0-9]+|[0-9]{4})(?:-([0-9]{2})-([0-9]{2}))?$/;
+export const recordedDate = /^(-[0-9]+|[0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?$/;
 
-export function profileDate(year, mmdd) {
-  if (!year && !mmdd) return '';
-  assert(/^(-[0-9]+|[0-9]{4})$/.test(year), 'Enter a four-digit year or a negative year for BCE.');
-  const value = BigInt(year);
-  assert(value !== 0n && value <= 2027n, 'Enter a year through 2027. Use -1 for 1 BCE; there is no year zero.');
-  if (!mmdd) return year;
-  assert(/^[0-9]{4}$/.test(mmdd), 'Enter month and day as four digits (MMDD).');
-  const month = Number(mmdd.slice(0,2)), day = Number(mmdd.slice(2));
-  const gregorian = value < 0n ? value + 1n : value;
-  const leap = gregorian % 4n === 0n && (gregorian % 100n !== 0n || gregorian % 400n === 0n);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  assert(month >= 1 && month <= 12 && day >= 1 && day <= days[month-1], 'Enter a valid calendar date.');
-  return year + '-' + mmdd.slice(0,2) + '-' + mmdd.slice(2);
+export function profileDate(year, month = '', day = '') {
+  if (!year && !month && !day) return '';
+  assert(/^[0-9]{4}$/.test(year) && +year >= 1000 && +year <= 2027, 'Enter a four-digit year from 1000 through 2027.');
+  if (!month && !day) return year;
+  assert(/^(0[1-9]|1[0-2])$/.test(month), 'Enter a two-digit month from 01 through 12.');
+  if (!day) return year + '-' + month;
+  const days = new Date(Date.UTC(+year, +month, 0)).getUTCDate();
+  assert(/^[0-9]{2}$/.test(day) && +day >= 1 && +day <= days, 'Enter a valid two-digit calendar day.');
+  return [year, month, day].join('-');
 }
 
 function exactYear(date) {
@@ -101,15 +88,76 @@ function exactYear(date) {
   if (!match) {
     // Keep approximate dates and prose from older backups. Check unambiguous year/month dates.
     const partial = /^(-?[0-9]+)(?:-([0-9]{2})(?:-([0-9]{2}))?)?$/.exec(date);
-    if (!partial) return null;
-    const year = BigInt(partial[1]);
-    assert(year !== 0n && year <= 2027n, 'Dates must be through 2027 and cannot use year zero.');
-    if (partial[2]) assert(Number(partial[2]) >= 1 && Number(partial[2]) <= 12, 'Enter a valid month.');
-    if (partial[3]) profileDate(partial[1].padStart(4,'0'),partial[2]+partial[3]);
-    return year;
+    assert(!partial, 'Enter a four-digit year from 1000 through 2027.');
+    return null;
   }
-  profileDate(match[1], match[2] ? match[2] + match[3] : '');
+  // Historical dates already present in backups remain readable. New form inputs
+  // always pass through profileDate before being saved.
+  if (Number(match[1]) >= 1000) profileDate(match[1], match[2], match[3]);
+  else {
+    const y = BigInt(match[1]);
+    assert(y !== 0n, 'There is no year zero.');
+    const cycle = Number(((y < 0n ? y + 1n : y) % 400n + 400n) % 400n);
+    profileDate(String(1600 + cycle), match[2], match[3]);
+  }
   return BigInt(match[1]);
+}
+
+function dateBound(date, latest) {
+  if (!date) return latest ? '9999-12-31' : '0000-01-01';
+  const [year, month = latest ? '12' : '01', day] = date.split('-');
+  const last = new Date(Date.UTC(+year, +month, 0)).getUTCDate();
+  return [year, month, day || (latest ? String(last) : '01')].join('-');
+}
+
+export function marriageStatus(family) {
+  return family.end ? 'ended' : family.status || 'unknown';
+}
+
+export function marriageDuration(family, today = new Date().toISOString().slice(0,10)) {
+  const { start, duration } = family;
+  const ongoing = marriageStatus(family) === 'current' && start && dateBound(start,false) <= today;
+  const end = family.end || (ongoing ? today : '');
+  if (!start || !end) return duration || '';
+  const asOf = ongoing ? ' as of ' + today : '';
+  if (start.length === 10 && end.length === 10) {
+    const days = (Date.parse(end) - Date.parse(start)) / 86400000;
+    return days + (days === 1 ? ' day' : ' days') + asOf;
+  }
+  if (duration) return duration;
+  const years = +end.slice(0,4) - +start.slice(0,4);
+  if (start.length >= 7 && end.length >= 7) {
+    const months = 12 * years + Number(end.slice(5,7)) - Number(start.slice(5,7));
+    return (months ? 'about ' + months + (months === 1 ? ' month' : ' months') : 'within the same month') + asOf;
+  }
+  return (years ? 'about ' + years + (years === 1 ? ' year' : ' years') : 'within the same year') + asOf;
+}
+
+// The family array is stored in entry order. Walk the known chronology, taking
+// the earliest entry when date ranges overlap. Explicit numbers anchor the
+// sequence and reserve their slots even if the dates disagree.
+export function marriageNumbers(families, id) {
+  const result = new Map(), reserved = new Set(), pending = [];
+  for (const f of families) {
+    if (f.parents.length !== 2 || !f.parents.includes(id)) continue;
+    const rank = f.orders?.[id];
+    if (Number.isSafeInteger(rank)) reserved.add(rank);
+    pending.push({ id:f.id, rank, min:dateBound(f.start,false), max:dateBound(f.start || f.end,true) });
+  }
+  let number = 1;
+  while (pending.length) {
+    const firstEnd = pending.reduce((min, item) => item.max < min ? item.max : min, '9999-12-31');
+    const index = pending.findIndex(item => item.min <= firstEnd);
+    const [entry] = pending.splice(index,1);
+    if (Number.isSafeInteger(entry.rank)) {
+      result.set(entry.id,entry.rank);
+      number = Math.max(number,entry.rank + 1);
+    } else {
+      while (reserved.has(number)) number++;
+      result.set(entry.id,number++);
+    }
+  }
+  return result;
 }
 
 export function validateTree(tree) {
@@ -137,11 +185,18 @@ export function validateTree(tree) {
     cappedString(person.born, 100, 'birth date');
     cappedString(person.died, 100, 'death date');
     cappedString(person.notes, 4000, 'notes', true);
+    if (person.photo !== undefined) {
+      assert(typeof person.photo === 'string' && person.photo.length <= 32768 &&
+        /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/.test(person.photo), 'Invalid PNG portrait.');
+      const header = atob(person.photo.slice(22, 54));
+      assert(header.slice(12,16) === 'IHDR' && header.slice(16,24) === '\x00\x00\x00@\x00\x00\x00@', 'A portrait must be 64 × 64 pixels.');
+    }
+    assert(person.singleParentOnly === undefined || person.singleParentOnly === true, 'Invalid single-parent choice.');
     const birth = exactYear(person.born), death = exactYear(person.died);
     assert(birth === null || death === null || birth <= death, 'Death year cannot be earlier than birth year.');
     if (birth !== null && birth === death) {
       const born = recordedDate.exec(person.born), died = recordedDate.exec(person.died);
-      if (born?.[3] && died?.[3]) assert(born[2]+born[3] <= died[2]+died[3], 'Death date cannot be earlier than birth date.');
+      if (born?.[2] && died?.[2]) assert(born[2]+(born[3] || '01') <= died[2]+(died[3] || '31'), 'Death date cannot be earlier than birth date.');
     }
     assert(person.status !== 'living' || !person.died.trim(), 'A living person cannot have a death date.');
   }
@@ -158,7 +213,7 @@ export function validateTree(tree) {
     'A family must be a married pair or a single known parent with children.');
     assert(new Set(family.parents).size === family.parents.length, 'A person cannot marry themself.');
     const group = [...family.parents].sort().join(':');
-    assert(!parentGroups.has(group), 'This family group already exists.');
+    assert(family.parents.length === 2 || !parentGroups.has(group), 'This single-parent group already exists.');
     parentGroups.add(group);
     for (const parent of family.parents) assert(ids.has(parent), 'A parent or spouse is missing.');
     for (const child of family.children) {
@@ -168,12 +223,30 @@ export function validateTree(tree) {
       origin.add(child);
     }
   }
-  const marriages = new Map();
+  const marriages = new Map(), ranks = new Map();
   for (const family of tree.families.filter(f => f.parents.length === 2)) {
+    assert(family.status === undefined || ['current','ended','unknown'].includes(family.status), 'Invalid marriage status.');
+    for (const value of [family.start, family.end]) {
+      if (value === undefined || value === '') continue;
+      const parts = typeof value === 'string' && recordedDate.exec(value);
+      assert(parts && profileDate(parts[1],parts[2],parts[3]) === value, 'Invalid marriage date.');
+    }
+    assert(!family.end || family.status !== 'current', 'A marriage with an end date is ended.');
+    assert(dateBound(family.start,false) <= dateBound(family.end,true), 'Marriage end cannot precede its start.');
+    if (family.duration !== undefined) cappedString(family.duration,80,'marriage duration');
+    if (family.orders !== undefined) {
+      assert(family.orders && typeof family.orders === 'object' && !Array.isArray(family.orders), 'Invalid marriage order.');
+      for (const [id,n] of Object.entries(family.orders)) {
+        assert(family.parents.includes(id) && Number.isSafeInteger(n) && n > 0, 'Marriage order must be a positive whole number for a spouse.');
+        if (!ranks.has(id)) ranks.set(id,new Set());
+        assert(!ranks.get(id).has(n), 'This marriage number is already used for that person.');
+        ranks.get(id).add(n);
+      }
+    }
     for (const id of family.parents) {
-      const prior = marriages.get(id);
-      assert(!prior || (prior.legacyMarriage === true && family.legacyMarriage === true), 'A person can have only one spouse.');
-      marriages.set(id, family);
+      if (!marriages.has(id)) marriages.set(id,new Set());
+      marriages.get(id).add(family.parents.find(other => other !== id));
+      assert(marriages.get(id).size <= MAX_SPOUSES, 'A person can have at most six distinct spouses.');
     }
   }
   const pairs = new Set();
@@ -208,6 +281,25 @@ export function validateTree(tree) {
     }
   }
   assert(queue.length === ids.size, 'That relationship would make someone their own ancestor.');
+  const siblingEdges = new Map();
+  for (const [a,b] of tree.siblingLinks) {
+    for (const [id,other] of [[a,b],[b,a]]) {
+      if (!siblingEdges.has(id)) siblingEdges.set(id,[]);
+      siblingEdges.get(id).push(other);
+    }
+  }
+  for (const family of tree.families) {
+    const [a,b] = family.parents;
+    if (!b) continue;
+    const left = ancestorsOf(tree,a,{origin:parentalFamily});
+    const right = ancestorsOf(tree,b,{origin:parentalFamily});
+    for (const id of left) assert(!right.has(id) && !siblingEdges.get(id)?.some(sib => right.has(sib)),
+      'Blood relatives cannot be recorded as spouses.');
+    for (const [adult,child] of [[a,b],[b,a]]) {
+      assert(!parentalFamily.get(child)?.parents.some(parent => marriages.get(adult)?.has(parent)),
+        'A current or former step-parent cannot marry their stepchild.');
+    }
+  }
   return tree;
 }
 
@@ -232,26 +324,42 @@ function attachChild(tree, child, family, oldFamily) {
 }
 
 export function addRelative(tree, anchor, type, relative, options = {}) {
+  const next = { ...tree, people:tree.people.map(p => ({...p})), families:structuredClone(tree.families), siblingLinks:[...tree.siblingLinks] };
+  addRelativeToDraft(next, anchor, type, relative, options);
+  return Object.assign(tree, validateTree(next));
+}
+
+function addRelativeToDraft(tree, anchor, type, relative, options) {
   const { origin, unions, people } = indexTree(tree);
   assert(people.has(anchor), 'Select a person first.');
   assert(people.has(relative) && anchor !== relative, 'Choose a different person.');
   const anchorFamily = origin.get(anchor);
   const relativeFamily = origin.get(relative);
   if (type === 'parent') assert((anchorFamily?.parents.length || 0) < 2, 'This person already has two parents.');
-  assert(!directRelativeIds(tree, anchor, { origin, unions, people }).has(relative), 'These people already have a direct relationship.');
+  const alreadyMarried = type === 'spouse' && familyWith(tree,[anchor,relative]);
+  assert(alreadyMarried || !directRelativeIds(tree, anchor, { origin, unions, people }).has(relative), 'These people already have a direct relationship.');
   const marriages = id => unions.get(id).filter(f => f.parents.length === 2);
   function marriage(a, b) {
-    const existing = familyWith(tree, [a, b]);
-    if (existing) return existing;
-    assert(!marriages(a).length && !marriages(b).length, 'A person can have only one spouse. Check the recorded marriage.');
-    const pair = useFamily(tree, [a, b]);
+    const previous = marriages(a).filter(f => f.parents.includes(b));
+    if (type !== 'spouse' && previous.length) {
+      if (previous.length === 1) return previous[0];
+      const chosen = previous.find(f => f.id === options.familyId);
+      assert(chosen, 'Choose which marriage these parents share for this child.');
+      return chosen;
+    }
+    const pair = { ...options.marriage, id:crypto.randomUUID(), parents:[a,b], children:[] };
+    tree.families.push(pair);
     for (const single of tree.families.filter(f => f.parents.length === 1 && pair.parents.includes(f.parents[0]))) {
-      for (const child of [...single.children]) attachChild(tree, child, pair, single);
+      if (marriages(single.parents[0]).length) continue;
+      for (const child of [...single.children]) {
+        if (!people.get(child).singleParentOnly) attachChild(tree, child, pair, single);
+      }
     }
     return pair;
   }
   function parentalFamily(id) {
     const pairs = marriages(id);
+    if (options.familyId === SINGLE_PARENT) return useFamily(tree,[id]);
     assert(pairs.length <= 1 || options.familyId, 'Choose one of the existing historical marriages.');
     if (!options.familyId) return pairs[0] || useFamily(tree, [id]);
     const pair = pairs.find(f => f.id === options.familyId);
@@ -259,16 +367,19 @@ export function addRelative(tree, anchor, type, relative, options = {}) {
     return pair;
   }
   if (type === 'spouse') {
-    assert(!familyWith(tree, [anchor, relative]), 'This marriage is already recorded.');
     marriage(anchor, relative);
   } else if (type === 'parent') {
     assert(!anchorFamily?.parents.includes(relative), 'This parent is already recorded.');
     const target = anchorFamily ? marriage(anchorFamily.parents[0], relative) : parentalFamily(relative);
     if (!target.children.includes(anchor)) attachChild(tree, anchor, target, anchorFamily);
+    if (options.familyId === SINGLE_PARENT && target.parents.length === 1) people.get(anchor).singleParentOnly = true;
+    else delete people.get(anchor).singleParentOnly;
   } else if (type === 'child') {
     const family = parentalFamily(anchor);
     assert(!relativeFamily, 'This child already has a recorded parental family.');
     attachChild(tree, relative, family);
+    if (options.familyId === SINGLE_PARENT) people.get(relative).singleParentOnly = true;
+    else delete people.get(relative).singleParentOnly;
   } else if (type === 'sibling') {
     const common = anchorFamily?.parents.filter(id => relativeFamily?.parents.includes(id)) || [];
     if (anchorFamily && relativeFamily) {
@@ -290,24 +401,34 @@ export function addRelative(tree, anchor, type, relative, options = {}) {
     const rightParents = updated.origin.get(right)?.parents || [];
     return !updated.origin.get(left)?.parents.some(parent => rightParents.includes(parent));
   });
-  return validateTree(tree);
+}
+
+export function placeChild(tree, child, parent, familyId) {
+  const next = { ...tree, families:structuredClone(tree.families), people:[...tree.people] };
+  const origin = indexTree(next).origin.get(child);
+  assert(origin?.parents.includes(parent), 'Choose a recorded parent.');
+  const family = familyId === SINGLE_PARENT ? useFamily(next,[parent]) : next.families.find(f => f.id === familyId);
+  assert(family?.parents.includes(parent), 'Choose a marriage that includes the recorded parent.');
+  attachChild(next,child,family,origin);
+  const i = next.people.findIndex(p => p.id === child);
+  next.people[i] = {...next.people[i]};
+  if (familyId === SINGLE_PARENT) next.people[i].singleParentOnly = true;
+  else delete next.people[i].singleParentOnly;
+  return Object.assign(tree,validateTree(next));
 }
 
 export function snapChildToMarriage(tree, child, familyId) {
   const origin = indexTree(tree).origin.get(child);
-  const pair = tree.families.find(f => f.id === familyId);
-  assert(origin?.parents.length === 1 && pair?.parents.length === 2 && pair.parents.includes(origin.parents[0]),
+  assert(origin?.parents.length === 1 && tree.families.some(f => f.id === familyId && f.parents.length === 2),
     'Choose a marriage that includes the recorded parent.');
-  const other = pair.parents.find(id => id !== origin.parents[0]);
-  assert(!ancestorsOf(tree, other).has(child), 'This link would make someone their own ancestor.');
-  attachChild(tree, child, pair, origin);
-  return validateTree(tree);
+  return placeChild(tree,child,origin.parents[0],familyId);
 }
 
 export function unlinkFamilyChild(tree, familyId, childId) {
   const family = tree.families.find(item => item.id === familyId);
   assert(family?.children.includes(childId), 'That parental link no longer exists.');
   family.children = family.children.filter(id => id !== childId);
+  delete tree.people.find(p => p.id === childId).singleParentOnly;
   tree.families = tree.families.filter(item => item.parents.length === 2 || item.children.length > 0);
   return validateTree(tree);
 }
@@ -329,10 +450,10 @@ export function deletePerson(tree, id) {
     const parents = family.parents.filter(parent => parent !== id);
     const children = family.children.filter(child => child !== id);
     if (!parents.length || (parents.length === 1 && !children.length)) continue;
-    const key = [...parents].sort().join(':');
+    const key = parents.length === 2 ? 'marriage:' + family.id : parents[0];
     const match = survivingGroups.get(key);
     if (match) match.children.push(...children);
-    else survivingGroups.set(key, { ...family, parents, children });
+    else survivingGroups.set(key, parents.length === 2 ? { ...family, parents, children } : { id:family.id, parents, children });
   }
   tree.families = [...survivingGroups.values()];
   tree.people = tree.people.filter(person => person.id !== id);

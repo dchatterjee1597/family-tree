@@ -28,12 +28,12 @@ function eventDate(event) {
   const date = first(event, 'DATE');
   if (!date) return '';
   const text = date.value || value(date, 'PHRASE');
-  const match = /^(?:(\d{1,2}) ([A-Z]{3}) )?(\d+)(?: (BCE|B\.C\.))?$/.exec(text);
+  const match = /^(?:(?:(\d{1,2}) )?([A-Z]{3}) )?(\d+)(?: (BCE|B\.C\.))?$/.exec(text);
   if (!match) return text;
   const year = (match[4] ? '-' : '') + match[3].padStart(4, '0');
-  if (!match[1]) return year;
+  if (!match[2]) return year;
   const month = months.indexOf(match[2]) + 1;
-  return month ? year + '-' + String(month).padStart(2,'0') + '-' + match[1].padStart(2,'0') : text;
+  return month ? year + '-' + String(month).padStart(2,'0') + (match[1] ? '-' + match[1].padStart(2,'0') : '') : text;
 }
 
 export function importGedcom(text) {
@@ -107,7 +107,7 @@ export function importGedcom(text) {
   }
   if (!tree.people.length) throw new Error('This GEDCOM has no individual records.');
   tree.homeId ||= tree.people[0].id;
-  const groups = new Map(), marriages = new Map();
+  const groups = new Map();
   for (const f of all(root,'FAM')) {
     const parents = f.children.filter(c => ['HUSB','WIFE'].includes(c.tag)).map(c => personId(c.value));
     const children = all(f,'CHIL').filter(c => c.value !== '@VOID@').map(c => personId(c.value));
@@ -117,22 +117,25 @@ export function importGedcom(text) {
     }
     if (parents.length === 1 && !children.length) continue;
     const key = [...parents].sort().join(':');
-    if (groups.has(key)) {
+    if (parents.length === 1 && groups.has(key)) {
       const group = groups.get(key);
       group.children = [...new Set([...group.children,...children])];
       continue;
     }
-    const group = { id:'f' + (groups.size+1), parents, children };
-    groups.set(key,group);
+    const group = { id:'f' + (tree.families.length+1), parents, children };
+    if (parents.length === 1) groups.set(key,group);
     tree.families.push(group);
-    if (parents.length === 2) for (const id of parents) {
-      const prior = marriages.get(id);
-      if (prior) prior.legacyMarriage = group.legacyMarriage = true;
-      marriages.set(id,group);
+    if (parents.length === 2) {
+      const start = eventDate(first(f,'MARR')), divorce = first(f,'DIV');
+      const end = eventDate(divorce);
+      if (divorce && divorce.value !== 'N') group.status = 'ended';
+      for (const [key,date] of [['start',start],['end',end]]) {
+        if (/^[1-2][0-9]{3}(?:-[0-9]{2}){0,2}$/.test(date) && +date.slice(0,4) <= 2027) group[key] = date;
+      }
     }
   }
   const byId = new Map(tree.people.map(p => [p.id,p]));
-  for (const group of groups.values()) {
+  for (const group of tree.families) {
     group.children.forEach((id,i) => { byId.get(id).seniority = i + 1; });
   }
   for (const [id,ref] of associations) sibling(id,personId(ref));
@@ -140,7 +143,10 @@ export function importGedcom(text) {
 }
 
 export async function readFamilyFile(file) {
-  if (file.size > 80 * 1024 * 1024) throw new Error('Choose a file smaller than 80 MiB.');
+  // A full JSON backup can contain up to 5,000 embedded portraits.
+  if (file.size > 256 * 1024 * 1024) throw new Error('Choose a file smaller than 256 MiB.');
+  if (file.size > 80 * 1024 * 1024 && !(await file.slice(0,128).text()).trimStart().startsWith('{'))
+    throw new Error('Choose a GEDCOM file smaller than 80 MiB.');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const encoding = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le'
     : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : 'utf-8';
