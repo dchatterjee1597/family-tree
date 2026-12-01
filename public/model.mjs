@@ -424,9 +424,12 @@ export function snapChildToMarriage(tree, child, familyId) {
   return placeChild(tree,child,origin.parents[0],familyId);
 }
 
-export function unlinkFamilyChild(tree, familyId, childId) {
+export function unlinkFamilyChild(tree, familyId, childId, parentId) {
   const family = tree.families.find(item => item.id === familyId);
   assert(family?.children.includes(childId), 'That parental link no longer exists.');
+  assert(family.parents.includes(parentId), 'Choose a recorded parent.');
+  const remaining = family.parents.find(id => id !== parentId);
+  if (remaining) return placeChild(tree, childId, remaining, SINGLE_PARENT);
   family.children = family.children.filter(id => id !== childId);
   delete tree.people.find(p => p.id === childId).singleParentOnly;
   tree.families = tree.families.filter(item => item.parents.length === 2 || item.children.length > 0);

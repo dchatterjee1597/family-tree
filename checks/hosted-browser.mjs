@@ -46,7 +46,10 @@ try {
   await admin.getByRole('button', {name:'Sign in'}).click();
   const testDevices = admin.locator('li').filter({hasText:username});
   assert.equal(await testDevices.count(), 1);
+  const deleteButton = testDevices.getByRole('button', {name:'Delete', exact:true});
+  assert.equal(await deleteButton.count(), 0);
   await testDevices.getByRole('button', {name:'Approve'}).click();
+  assert.equal(await deleteButton.count(), 0);
   await other.goto(base);
   await other.getByLabel('Username').fill(username);
   await other.getByRole('button', {name:'Request access'}).click();
@@ -137,10 +140,16 @@ try {
   await testDevices.getByRole('button', {name:'Decline'}).click();
   await other.reload();
   await other.getByText('Request declined').waitFor();
+  assert.equal(await deleteButton.count(), 0);
   await testDevices.getByRole('button', {name:'Revoke'}).click();
   await editor.reload();
   await editor.getByText('Access revoked').waitFor();
   assert.equal((await editor.request.get(base + '/index.html')).status(), 403);
+  await deleteButton.click();
+  assert.equal(await testDevices.count(), 1);
+  assert.match(await testDevices.innerText(), /declined/);
+  await editor.reload();
+  await editor.getByRole('button', {name:'Request access'}).waitFor();
   await admin.getByRole('button', {name:'Sign out'}).click();
   console.log('Passed hosted access, local saving, backup, browser restart, conflict and revocation checks.');
 } finally {

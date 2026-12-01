@@ -263,7 +263,7 @@ export function buildChart(tree, layout, options = {}) {
   const scale = options.scale || 1;
   const levels = [];
   const relationships = [];
-  const index = indexTree(tree);
+  const index = indexTree(options.fullTree || tree);
   const numbers = new Map();
   function marriageControl(family,x,y,points) {
     const status = marriageStatus(family);

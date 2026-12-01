@@ -17,6 +17,17 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
+  const info = page.locator('.backup-info-button');
+  const note = page.getByRole('tooltip', {includeHidden:true});
+  await info.hover();
+  await page.mouse.move(5,5);
+  await page.waitForTimeout(1000);
+  assert(await note.isVisible());
+  await note.waitFor({state:'hidden'});
+  await info.focus();
+  assert(await note.isVisible());
+  await page.keyboard.press('Escape');
+  assert(await note.isHidden());
   await page.locator('#create-home').click();
   const input = name => page.locator('[name="'+name+'"]');
   async function save() {
@@ -79,6 +90,7 @@ try {
   await input('surname').fill('Test');
   await save();
   await page.locator('#file-menu summary').click();
+  assert(await page.locator('#download-backup small').isVisible());
   const downloadable = page.waitForEvent('download');
   await page.locator('#download-backup').click();
   const bytes = await readFile(await (await downloadable).path());

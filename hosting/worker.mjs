@@ -16,8 +16,14 @@ export class AccessRegistry extends DurableObject {
   list(page) {
     return this.sql.exec('SELECT id, username, status, created FROM devices ORDER BY id DESC LIMIT 51 OFFSET ?', page * 50).toArray();
   }
-  decide(id, status) {
-    this.sql.exec('UPDATE devices SET status=? WHERE id=?', status, id);
+  decide(id, created, status) {
+    if (status === 'delete') {
+      return this.sql.exec("DELETE FROM devices WHERE id=? AND created=? AND status='revoked' RETURNING id", id, created).toArray().length > 0;
+    }
+    const allowed = { approved: ['pending','declined','revoked'], declined: ['pending'], revoked: ['approved'] }[status];
+    const placeholders = allowed.map(() => '?').join(',');
+    return this.sql.exec('UPDATE devices SET status=? WHERE id=? AND created=? AND status IN (' + placeholders + ') RETURNING id',
+      status, id, created, ...allowed).toArray().length > 0;
   }
   beginAdmin(token) {
     this.sql.exec('DELETE FROM admins WHERE expires <= ?', Date.now());
@@ -83,8 +89,10 @@ function roster(rows, number) {
   const items = rows.slice(0, 50).map(row => {
     const actions = row.status === 'approved' ? [['revoked','Revoke']] : [['approved','Approve']];
     if (row.status === 'pending') actions.push(['declined','Decline']);
+    if (row.status === 'revoked') actions.push(['delete','Delete']);
     return '<li><b>' + escape(row.username) + '</b> · ' + row.status + ' · ' + new Date(row.created).toISOString().slice(0,16).replace('T',' ') +
       ' UTC · #' + row.id + '<form method="post" action="/admin/decision"><input type="hidden" name="id" value="' + row.id + '">' +
+      '<input type="hidden" name="created" value="' + row.created + '">' +
       actions.map(([value,label]) => '<button class="button secondary" name="status" value="' + value + '">' + label + '</button>').join('') + '</form></li>';
   }).join('');
   return page('Manage access', (items ? '<ul>' + items + '</ul>' : '<p>No requests yet.</p>') +
@@ -168,9 +176,11 @@ export default {
     }
     if (path === '/admin/decision') {
       const id = Number(fields.get('id'));
+      const created = Number(fields.get('created'));
       const status = fields.get('status');
-      if (!Number.isSafeInteger(id) || id < 1 || !['approved','declined','revoked'].includes(status)) return page('Invalid decision', '<a href="/admin">Manage access</a>', 400);
-      await registry.decide(id, status);
+      if (!Number.isSafeInteger(id) || id < 1 || !['approved','declined','revoked','delete'].includes(status)) return page('Invalid decision', '<a href="/admin">Manage access</a>', 400);
+      if (!Number.isSafeInteger(created) || !await registry.decide(id, created, status))
+        return page('Roster entry changed', '<a href="/admin">Refresh the roster</a>', 409);
       return redirect('/admin');
     }
     return page('Page not found', '<a href="/">Home</a>', 404);

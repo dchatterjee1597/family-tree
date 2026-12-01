@@ -1,14 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addRelative, blankTree, deletePerson, indexTree, marriageDuration, marriageNumbers,
-  newPerson, placeChild, readTree, validateTree, SINGLE_PARENT } from '../public/model.mjs';
-import { layoutTree } from '../public/layout.mjs';
+  newPerson, placeChild, readTree, unlinkFamilyChild, validateTree, SINGLE_PARENT } from '../public/model.mjs';
+import { focusLineage, layoutTree } from '../public/layout.mjs';
+import { buildChart } from '../public/chart.mjs';
 import { exportGedcom } from '../public/exports.mjs';
 import { importGedcom } from '../public/gedcom.mjs';
 
 function fixture(...ids) {
   return {...blankTree(),homeId:ids[0],people:ids.map(id => newPerson({name:id},id))};
 }
+
+test('unlinking a parent preserves the other parent, then leaves the child in the tree', () => {
+  for (const status of ['current','ended','unknown']) {
+    const tree = fixture('Child','A','B','Other');
+    addRelative(tree,'A','spouse','B',{marriage:{status}});
+    addRelative(tree,'A','child','Child');
+    addRelative(tree,'B','child','Other',{familyId:SINGLE_PARENT});
+    const marriage = tree.families[0];
+    unlinkFamilyChild(tree,marriage.id,'Child','A');
+    const single = indexTree(tree).origin.get('Child');
+    assert.deepEqual(single.parents,['B']);
+    assert.deepEqual(single.children,['Other','Child']);
+    assert.deepEqual(tree.families[0],{...marriage,children:[]});
+    assert.equal(tree.people[0].singleParentOnly,true);
+    unlinkFamilyChild(tree,single.id,'Child','B');
+    assert.equal(indexTree(tree).origin.has('Child'),false);
+    assert.equal(tree.homeId,'Child');
+    assert.equal(indexTree(tree).people.has('Child'),true);
+    assert.deepEqual(indexTree(tree).origin.get('Other').children,['Other']);
+  }
+});
+
+test('focused marriage labels retain both partners’ full-tree numbers', () => {
+  const tree = fixture('A','B','C');
+  addRelative(tree,'B','spouse','C');
+  addRelative(tree,'A','spouse','B');
+  const focusView = focusLineage(tree,'A');
+  const layout = layoutTree(tree,focusView.visible,focusView.tree);
+  assert.equal(focusView.tree.families.length,1);
+  for (const standalone of [false,true]) {
+    const svg = buildChart(focusView.tree,layout,{fullTree:tree,focusView,standalone});
+    assert.match(svg,/A #1 &amp; B #2/);
+  }
+});
 
 test('six distinct spouses across all records, independent of marriage count, status or children', () => {
   const t = fixture('A','B','C','D','E','F','G','H','Child');

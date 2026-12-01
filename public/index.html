@@ -23,10 +23,17 @@
         <button id="recovery-backup" type="button" hidden>Download full backup</button>
       </div>
       <button type="button" class="button top-button" data-guide>How to use this tool</button>
+      <div class="backup-info" id="backup-info">
+        <button type="button" class="backup-info-button" aria-label="About backup formats" aria-describedby="backup-note">ⓘ</button>
+        <div id="backup-note" role="tooltip" hidden>
+          <p>Choose Download full backup (JSON) to preserve every recorded field and the ordering of your family tree.</p>
+          <p>Exporting your family tree as a GEDCOM file may omit or change recorded information.</p>
+        </div>
+      </div>
       <details id="file-menu" class="menu">
         <summary class="button top-button">Export...</summary>
         <div class="menu-panel">
-          <button type="button" id="download-backup">Download full backup <span>JSON</span></button>
+          <button type="button" id="download-backup">Download full backup <span>JSON</span><small>(recommended)</small></button>
           <button type="button" id="restore-backup">Open a tree <span>JSON / GEDCOM</span></button>
           <hr>
           <button type="button" id="export-gedcom">Export full genealogy <span>GEDCOM 7.0</span></button>

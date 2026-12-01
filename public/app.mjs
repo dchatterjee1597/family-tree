@@ -21,6 +21,27 @@ const chart = el('chart');
 const dialog = el('dialog');
 const form = el('dialog-form');
 
+const backupInfo = el('backup-info');
+const backupNote = el('backup-note');
+let hideNoteTimer;
+function showBackupNote() {
+  clearTimeout(hideNoteTimer);
+  backupNote.hidden = false;
+}
+function scheduleHideNote() {
+  clearTimeout(hideNoteTimer);
+  hideNoteTimer = setTimeout(() => {
+    if (!backupInfo.matches(':hover, :focus-within')) backupNote.hidden = true;
+  }, 1100);
+}
+backupInfo.addEventListener('pointerenter', showBackupNote);
+backupInfo.addEventListener('pointerleave', scheduleHideNote);
+backupInfo.addEventListener('focusin', showBackupNote);
+backupInfo.addEventListener('focusout', scheduleHideNote);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') backupNote.hidden = true;
+});
+
 let tree = blankTree();
 const remember = el('remember');
 let device = { remember: true, revision: 0, tree: null };
@@ -65,7 +86,7 @@ const livingOnly = preferenceSwitch('living-only');
 const highlightDirectRelations = preferenceSwitch('highlight-direct-relations');
 
 function chartOptions() {
-  return { path, maleView, focusView, livingOnly: livingOnly.checked, highlightDirectRelations: highlightDirectRelations.checked };
+  return { fullTree: tree, path, maleView, focusView, livingOnly: livingOnly.checked, highlightDirectRelations: highlightDirectRelations.checked };
 }
 
 function currentChartTree() {
@@ -653,13 +674,13 @@ function openManagement(person) {
   const marriages = new Map(marriageOptions(person.id).map(({family,label}) => [family.id,label]));
   const items = [];
   const family = index.origin.get(person.id);
-  if (family) items.push({
-    label: 'Parents · ' + family.parents.map(id => fullName(getPerson(id))).join(' and '),
-    apply: next => unlinkFamilyChild(next, family.id, person.id),
+  for (const parent of family?.parents || []) items.push({
+    label: 'Parent · ' + fullName(getPerson(parent)),
+    apply: next => unlinkFamilyChild(next, family.id, person.id, parent),
   });
   for (const group of index.unions.get(person.id)) {
     for (const id of group.children) items.push({
-      label: 'Child · ' + fullName(getPerson(id)), apply: next => unlinkFamilyChild(next, group.id, id),
+      label: 'Child · ' + fullName(getPerson(id)), apply: next => unlinkFamilyChild(next, group.id, id, person.id),
     });
     const spouse = group.parents.find(id => id !== person.id);
     if (spouse && !group.children.length) items.push({

@@ -59,6 +59,12 @@ button svg, .search svg { width: 18px; height: 18px; fill: none; stroke: current
 .top-button { background: #333941; color: #f5f8fd; border-color: #446957; font-size: 14px; }
 .top-button:hover { background: #375e4e; }
 .menu { position: relative; }
+.backup-info { position: relative; }
+.backup-info-button { background: transparent; color: inherit; border: 0; padding: 2px 4px; font-size: 23px; line-height: 1; }
+#backup-note { position: absolute; top: 100%; right: 0; z-index: 6; width: 22rem; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 14px; }
+#backup-note p + p { margin-top: 1em; }
+#download-backup { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; }
+#download-backup small { grid-column: 1 / -1; color: var(--muted); }
 .menu summary { list-style: none; }
 .menu summary::-webkit-details-marker { display: none; }
 .menu-panel, .search-results {
