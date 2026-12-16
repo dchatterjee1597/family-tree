@@ -352,10 +352,13 @@ dialog form { padding: 16px 18px; }
 .portal { display: block; height: auto; min-height: 100dvh; overflow: auto; padding: clamp(20px,7vw,80px) 16px; }
 .portal main { margin: auto; max-width: 44rem; }
 .portal h1 { font-size: clamp(30px,6vw,48px); line-height: 1.1; margin: 0 0 16px; }
-.portal p { line-height: 1.55; }
+.portal p { line-height: 1.55; color: var(--muted); margin-block: 10px; }
 .portal form { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-block: 16px; }
 .portal label { display: grid; gap: 5px; }
 .portal input { color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 9px; }
-.portal h2 { margin-top: 18px; }
-.portal [data-guide] { margin-top: 16px; }
-.portal li form { display: inline-flex; margin: 4px 0 4px 8px; }
+.portal table { width: 100%; margin: 24px 0; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.portal th, .portal td { text-align: right; padding: 9px clamp(4px, 2vw, 16px); border-bottom: 1px solid var(--line); }
+.portal th:first-child { text-align: left; white-space: nowrap; }
+.portal thead { color: var(--muted); }
+.portal tbody:first-of-type { background: var(--surface); font-weight: 600; color: var(--forest); }
+.portal tbody + tbody th { font-weight: 400; }

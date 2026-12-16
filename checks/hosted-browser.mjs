@@ -12,7 +12,6 @@ if (live && (!/^https:\/\/family-tree-visualiser\.[a-z0-9-]+\.workers\.dev$/.tes
   throw new Error('Live checks require the family-tree-visualiser workers.dev origin and its admin passphrase.');
 }
 const passphrase = live ? process.env.ADMIN_PASSPHRASE : randomUUID();
-const username = 'Release check ' + randomUUID().slice(0, 8);
 const options = {
   channel: process.env.BROWSER_CHANNEL || undefined,
   viewport: { width: 1440, height: 900 },
@@ -29,32 +28,62 @@ try {
   browser = await chromium.launch({channel: options.channel});
   const guest = await visitor.newPage();
   const admin = await browser.newPage();
-  const other = await browser.newPage();
-  await guest.goto(base);
-  await guest.locator('[data-guide]').click();
-  assert(await guest.locator('.usage-guide').isVisible());
+  const mobile = await browser.newPage({viewport:options.viewport, userAgent:'Android Mobile'});
+  const guestResponse = await guest.goto(base);
+  assert.equal(guestResponse.status(), 200);
+  assert.equal(await guestResponse.headerValue('set-cookie'), null);
+  await guest.locator('#create-home').waitFor();
+  await guest.locator('.topbar [data-guide]').click();
+  const guide = guest.locator('.usage-guide');
+  assert.equal(await guide.locator('h3').first().textContent(), 'Start a tree');
+  assert.doesNotMatch(await guide.innerText(), /approval|request access|username/i);
   await guest.keyboard.press('Escape');
-  assert.equal((await guest.request.get(base + '/app.mjs')).status(), 403);
-  await guest.getByLabel('Username').fill(username);
-  await guest.getByRole('button', {name:'Request access'}).click();
-  assert.match(await guest.locator('main').innerText(), /Access request pending/);
-  await guest.getByText('Access request pending').waitFor();
-  await guest.reload();
-  await guest.getByText('Access request pending').waitFor();
-  await admin.goto(base + '/admin');
+  for (const [width, height] of [[1023, 600], [1024, 599]]) {
+    await guest.setViewportSize({width, height});
+    await guest.locator('#desktop-error').waitFor();
+    assert(await guest.locator('#create-home').isHidden());
+  }
+  await guest.setViewportSize({width:1024, height:600});
+  await guest.locator('#create-home').waitFor();
+  await guest.setViewportSize(options.viewport);
+  const mobileRequests = [];
+  mobile.on('request', req => mobileRequests.push(new URL(req.url()).pathname));
+  await mobile.goto(base + '/index.html');
+  await mobile.locator('#desktop-error').waitFor();
+  assert(await mobile.locator('#create-home').isHidden());
+  assert(!mobileRequests.includes('/app.mjs'));
+  await mobile.locator('#desktop-error [data-guide]').click();
+  assert(await mobile.locator('.usage-guide').isVisible());
+
+  const login = await admin.goto(base + '/admin');
+  assert.match(await login.headerValue('cache-control'), /no-store/);
+  assert.equal(await admin.locator('table').count(), 0);
+  if (!live) {
+    for (const path of ['/request', '/admin/decision']) {
+      assert.equal((await guest.request.post(base + path, {headers:{Origin:base}, form:{}})).status(), 404);
+    }
+    assert.equal((await guest.request.head(base + '/')).status(), 200);
+    assert.equal((await guest.request.get(base + '/unknown')).status(), 404);
+    assert.equal((await guest.request.post(base + '/admin/login', {
+      headers:{Origin:base}, form:{passphrase:'incorrect'},
+    })).status(), 403);
+    assert.equal((await guest.request.post(base + '/admin/login', {
+      headers:{Origin:'https://example.org'}, form:{passphrase},
+    })).status(), 403);
+  }
   await admin.getByLabel('Admin passphrase').fill(passphrase);
   await admin.getByRole('button', {name:'Sign in'}).click();
-  const testDevices = admin.locator('li').filter({hasText:username});
-  assert.equal(await testDevices.count(), 1);
-  const deleteButton = testDevices.getByRole('button', {name:'Delete', exact:true});
-  assert.equal(await deleteButton.count(), 0);
-  await testDevices.getByRole('button', {name:'Approve'}).click();
-  assert.equal(await deleteButton.count(), 0);
-  await other.goto(base);
-  await other.getByLabel('Username').fill(username);
-  await other.getByRole('button', {name:'Request access'}).click();
-  await other.getByText('Access request pending').waitFor();
-  await guest.reload();
+  await admin.getByRole('heading', {name:'Usage statistics'}).waitFor();
+  assert.equal(await admin.locator('tbody + tbody tr').count(), 7);
+  await admin.setViewportSize({width: 360, height: 800});
+  assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.doesNotMatch(await (await guest.request.get(base + '/admin')).text(), /Usage statistics/);
+  if (!live) {
+    // One desktop visit and one mobile visit. HEAD, admin pages and errors are excluded.
+    assert.deepEqual(await admin.locator('tbody:first-of-type td').allTextContents(), ['2','1','2','1','2','1']);
+    await admin.reload();
+    assert.deepEqual(await admin.locator('tbody:first-of-type tr:first-child td').allTextContents(), ['2','1']);
+  }
   await guest.locator('#show-example').click();
   await guest.locator('[data-person]').first().waitFor();
   if (process.argv.includes('--screenshot')) await guest.screenshot({path:'docs/example-tree.png'});
@@ -137,21 +166,18 @@ try {
   await editor.reload();
   await editor.locator('#storage-state').getByText(/Device storage unavailable/).waitFor();
   await admin.reload();
-  await testDevices.getByRole('button', {name:'Decline'}).click();
-  await other.reload();
-  await other.getByText('Request declined').waitFor();
-  assert.equal(await deleteButton.count(), 0);
-  await testDevices.getByRole('button', {name:'Revoke'}).click();
-  await editor.reload();
-  await editor.getByText('Access revoked').waitFor();
-  assert.equal((await editor.request.get(base + '/index.html')).status(), 403);
-  await deleteButton.click();
-  assert.equal(await testDevices.count(), 1);
-  assert.match(await testDevices.innerText(), /declined/);
-  await editor.reload();
-  await editor.getByRole('button', {name:'Request access'}).waitFor();
+  assert.doesNotMatch(await admin.locator('main').innerText(), /LatestSave|FictionalStorageCheck|Unsaved change/);
+  const session = (await admin.context().cookies()).find(c => c.name === '__Host-family-admin');
+  assert(session?.secure && session.httpOnly);
   await admin.getByRole('button', {name:'Sign out'}).click();
-  console.log('Passed hosted access, local saving, backup, browser restart, conflict and revocation checks.');
+  await admin.getByLabel('Admin passphrase').waitFor();
+  assert.equal(await admin.locator('table').count(), 0);
+  if (!live) {
+    await admin.context().addCookies([session]);
+    await admin.reload();
+    await admin.getByLabel('Admin passphrase').waitFor();
+  }
+  console.log('Passed public desktop access, mobile restriction, admin statistics, local saving, backup, restart and conflict checks.');
 } finally {
   await visitor?.close();
   await browser?.close();

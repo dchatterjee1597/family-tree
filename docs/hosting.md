@@ -1,23 +1,41 @@
-# Hosting and managing access
+# Hosting and administration
 
-The hosted editor runs at the root of a Cloudflare Worker named `family-tree-visualiser`. Static assets are served through the Worker so it can check access. The SQLite-backed `AccessRegistry` Durable Object stores device approvals and short-lived administrator sessions. Family records and imports stay in the visitor’s browser. Keep the site on the same HTTPS origin to preserve access to browser saves.
+The Cloudflare Worker `family-tree-visualiser` serves the editor directly at `/`. Visitors need a desktop browser with at least 1024 × 600 pixels of viewing space. Smaller windows and mobile devices show the desktop requirement and the usage guide. Only `/admin` requires a passphrase.
 
-## Test locally
+## Run and test locally
 
-1. Use Node.js 22.12 or newer and run `npm ci`.
-2. Create an ignored `.dev.vars` with a local-only `ADMIN_PASSPHRASE` value. Run `npm run dev:hosted` and open the printed local address. Use the same hostname throughout.
-3. In separate browser profiles, visit the home page to request access and `/admin` to approve it. Reload the visitor’s page to open the editor. Wrangler keeps local development approvals in `.wrangler/`.
-4. Run `npm test`. For the browser suite, install Chromium with `npx playwright install chromium` and run `npm run test:hosted`. To use an installed Chrome instead, set `$env:BROWSER_CHANNEL = 'chrome'` in PowerShell. The suite uses temporary profiles, a temporary admin secret and its own local approval database.
+For the editor alone, use `npm start` as described in the [README](../README.md). To include the Worker and admin console, use Node.js 22.12 or newer and follow these steps.
 
-## Publish
+1. Run `npm ci` and install Chromium with `npx playwright install chromium`. To use installed Chrome instead, set `$env:BROWSER_CHANNEL = 'chrome'` in PowerShell.
+2. Create an ignored `.dev.vars` containing `ADMIN_PASSPHRASE=<local test passphrase>`. Use a separate value for local testing. Keep secret files out of Git.
+3. Run `npm run dev:hosted` and visit the printed address. Check that the editor opens immediately. Open `/admin` on the same origin, sign in and refresh to see the counts. Local development data stays in `.wrangler/`.
+4. Run `npm test`, `npm run test:editor` and `npm run test:hosted`. Leave `FAMILY_TREE_SMOKE_URL` unset for local checks. The hosted suite starts an isolated local Worker with temporary storage, browser profiles and a random admin passphrase. It uses fictional records.
 
-1. Authenticate with the intended Cloudflare account using `npx wrangler login` and verify with `npx wrangler whoami`. Enable a workers.dev subdomain in the account if needed.
-2. Save a unique random admin passphrase in your password manager. For the initial deployment, prepare an ignored `.env.production` file containing only `ADMIN_PASSPHRASE=<your passphrase>`. Store it privately. Run `npx wrangler deploy --dry-run`, then `npm run deploy -- --secrets-file .env.production` to publish code, assets and the secret together. The initial migration creates the approval registry. Subsequent code deployments can use `npm run deploy`; use `npx wrangler secret put ADMIN_PASSPHRASE` to rotate the passphrase.
-3. Record the HTTPS URL printed by Wrangler in the repository README. Open the URL in a fresh profile, request and approve a test visitor, save a fictional tree and reopen it. Revoke the test visitor and verify that a fresh visit requires approval. Share the root URL with visitors.
+## Read the usage console
 
-## Operate the site
+Sign in at `/admin` with the Worker’s `ADMIN_PASSPHRASE`. Sessions expire after eight hours. **Sign out** invalidates the session immediately. Login attempts are rate limited. If the secret is missing, new sign-ins fail and the public editor remains available.
 
-- Open `/admin` and sign in to see pending, approved, declined and revoked devices. Use the request time and ID to distinguish devices with the same username. Decisions take effect on the next editor request. Pages already open can retain their locally loaded tree.
-- Approve, decline, revoke or restore approval from the roster. Administrator sessions expire after eight hours. Sign out when finished.
-- The device cookie lasts one year and renews on an approved visit to the home page. Clearing it requires a new request. Device saving and approval are independent. A visitor can disable saving and retain access.
-- The browser’s full JSON backup is the recovery and transfer format. The server has no family-tree copy to recover. If you change the website’s address, give users time to export and reopen backups at the new address.
+Refresh to see today’s totals, the last 7 and 30 days, and a daily breakdown for the last 7 days. Periods follow UTC calendar days and include today. Days before counting began display zero.
+
+| Counter | What the Worker counts |
+| --- | --- |
+| Page loads | Successful GET requests for `/` or `/index.html` from any device |
+| Editor loads | Successful GET requests for `/app.mjs`, which the page normally requests after the desktop check passes |
+
+Reloads, bots and direct file requests can contribute. The counts cannot tell you how many distinct people visited, created a tree or saved changes. Counting runs in the background, so a failed write may leave a gap without interrupting the editor.
+
+The Worker stores a date and two aggregate counts per day. The console displays up to 30 days of history. Older totals remain in storage. No usernames, addresses, visitor IDs or tree data go into the counters. Cloudflare request logs and login rate limiting are separate from these totals.
+
+## Existing installations
+
+- Keep the same HTTPS origin so that returning visitors can reopen their browser saves. The server cannot recover a tree. Before changing origins, give visitors time to download a full JSON backup and reopen it at the new address.
+- The Worker retains the existing `ACCESS` binding, `AccessRegistry` class and migration. It uses a separate SQLite-backed Durable Object named `usage` for counters and admin sessions. The old `approvals` object remains untouched. The new code neither reads the former roster nor processes visitor requests or decisions. Existing device cookies are ignored and no new visitor cookies are issued.
+- Keep the existing admin secret. Administrators must sign in again after the switch. Old visitor permissions have no effect. Anyone using a browser profile with a saved tree can open it.
+
+## Publish and verify a release
+
+1. Check the intended Cloudflare account with `npx wrangler whoami` and confirm the Worker name and bindings in `wrangler.jsonc`. Use `npx wrangler login` if needed. Keep Worker-first routing so that responses receive the configured headers and eligible requests are counted.
+2. Run the local tests and `npm run deploy -- --dry-run` to check packaging.
+3. For an existing Worker with the secret configured, use `npm run deploy` when ready to publish. For a new installation, store a strong unique passphrase in a password manager and supply it in an ignored `.env.production` file containing only `ADMIN_PASSPHRASE=<passphrase>`. Publish with `npm run deploy -- --secrets-file .env.production`. To rotate the secret, use `npx wrangler secret put ADMIN_PASSPHRASE`. Existing sessions can remain valid until sign-out or expiry.
+4. In a fresh desktop profile, open the published URL, save a fictional tree, restart the browser and resume the tree. Confirm mobile visitors see the desktop message and can read the guide.
+5. Confirm a signed-out visit to `/admin` shows only the sign-in form. Sign in, refresh to check the counters, then sign out. Verify that the README links to the correct site.
