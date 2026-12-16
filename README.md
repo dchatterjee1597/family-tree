@@ -6,11 +6,11 @@ Build a family tree, explore connections across generations, and export an edita
 
 ## Use the website
 
-[Open Family Tree Visualiser v1.3](https://family-tree-visualiser.dchatterjee1597.workers.dev)
+[Open Family Tree Visualiser v1.3](https://family-tree-visualiser.dcprojects.workers.dev)
 
 This version opens directly in a desktop browser with at least **1024 × 600 pixels** of viewing space. No account or sign-in is needed. Choose **How to use this tool** in the editor ribbon for a quick guide. On phones, tablets and smaller windows, you can read the guide while the editor remains unavailable.
 
-The link above opens the deployed version. If it still asks for a username, it is running the previous release. You can run this version locally using the instructions below.
+**Returning visitors** — The website address has changed. Browser saves stay with the address where you created them. To resume a tree from the previous site, choose **Open a tree** and select your full JSON backup.
 
 1. Choose **Add myself** or **Open a tree**. To try the controls first, choose **Explore an example**.
 2. Select a person and add a relative. Use **Focus**, **Male line** or **Trace Relationship** to explore a particular connection.
